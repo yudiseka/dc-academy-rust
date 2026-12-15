@@ -1,0 +1,25 @@
+[package]
+name = "dc-academy-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Parallel rewrite of academy.dconsulting.id in Rust. Does not touch production."
+
+[[bin]]
+name = "dc-academy-server"
+path = "src/bin/server.rs"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

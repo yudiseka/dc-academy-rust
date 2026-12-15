@@ -1,0 +1,49 @@
+# fly.toml — app: dc-academy-rust
+# Deploy: fly deploy (butuh `fly auth login` dulu, tidak saya jalankan).
+# Lokasi utama: SIN (Singapore) — terdekat dengan Indonesia.
+
+app = "dc-academy-rust"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = "5s"
+
+[build]
+  # Fly build dari source; Rust dipasang otomatis via buildpack.
+  # Dockerfile memakai musl → binary statis, image kecil.
+
+[env]
+  PORT = "8080"
+  DC_DATA_ROOT = "/app"
+  RUST_LOG = "info"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 1000
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "2s"
+  grace_period = "5s"
+  method = "GET"
+  path = "/healthz"
+
+[[vm]]
+  # Shared-cpu: 1 shared vCPU + 256 MB → ±$2,19/bulan.
+  # Masuk $5 free usage Fly (dengan kartu). Tanpa kartu: $1, expired 7 hari.
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256
+
+# Catatan:
+# - min_machines_running = 0 + auto_stop_machines = false → mesin tidak tidur,
+#   tapi bisa di-stop manual. Kalau mau scale-to-zero: auto_stop_machines=true.
+# - Untuk free tier dengan kartu, 1 mesin 256 MB ≈ $2,19 → aman di bawah $5.
