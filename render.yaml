@@ -5,7 +5,7 @@ services:
     plan: free
     region: singapore
     repo: https://github.com/yudiseka/dc-academy-rust.git
-    branch: default
+    branch: master
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
     envVars:
