@@ -48,6 +48,8 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
         sku: String,
         title: String,
         lessons: Vec<RawLesson>,
+        #[serde(default)]
+        gate: Option<crate::course::Gate>,
     }
     #[derive(serde::Deserialize)]
     struct RawLesson {
@@ -57,6 +59,12 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
         kind: String,
         #[serde(default)]
         order: usize,
+        #[serde(default)]
+        wp_id: u64,
+        #[serde(default)]
+        topics: usize,
+        #[serde(default)]
+        quiz: Option<crate::course::Quiz>,
     }
 
     let parsed: RawRoot = match serde_json::from_str(&raw) {
@@ -106,6 +114,9 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
                 } else {
                     l.order
                 },
+                wp_id: l.wp_id,
+                topics: l.topics,
+                quiz: l.quiz,
             });
         }
         lessons.sort_by_key(|l| l.order);
@@ -114,6 +125,7 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
             sku: r.sku,
             title: r.title,
             lessons,
+            gate: r.gate,
         });
     }
 

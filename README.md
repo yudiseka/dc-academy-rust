@@ -76,9 +76,31 @@ fly deploy
 
 `Dockerfile`: multi-stage Rust → musl statis → image `scratch`, copy `data/produk.csv` + `wawasan.csv` ke `/app/data/`. `DC_DATA_ROOT=/app` (loader menambahkan `data/`).
 
+## LearnDash rewrite — scope (b) [15 Des 2026]
+
+Sumber data: dump **baca-only** dari LearnDash produksi via REST (69 course; 2 course Mahir Pajak). Disimpan di `data/courses.json`. Tidak ada data mengarang.
+
+- Bonus: `mahir-pajak-bonus-workshop` — 13 lesson asli, gate token via env `DC_BONUS_TOKEN` (token tidak disimpan di repo).
+- Asli: `mahir-pajak-umkm-dalam-21-hari` — 16 lesson, 69 topic.
+- SKU divalidasi ke `produk.csv` (`CRS14`). Harga tidak diubah.
+
+Fitur:
+- `POST /login` — cookie `dc_sid` (HttpOnly) + `dc_email`; email harus ada di `data/enrollments.json` (156 email peserta Workshop Pajak). File ini **sengaja tidak di-commit** (data sensitif): salin `data/enrollments.example.json` → `data/enrollments.json` lalu isi dengan email peserta. Tanpa file itu, whitelist kosong & login ditolak.
+- Gate token: `GET /courses/{slug}?token=...` → 200; tanpa/salah token → 403. Env kosong → gate ditutup (fail-closed).
+- `POST /courses/{slug}/complete` — CSRF = sid; progres + sertifikat otomatis saat 100% kuis lulus.
+- `POST /courses/{slug}/quiz` — skor, pass score, simpan skor terbaik.
+- `GET /courses/{slug}/certificate` — kode sertifikat deterministik (8 hex, bukan secret).
+- `GET /progress` — progres per email.
+
+Uji nyata 15 Des 2026 (lokal, port 8810):
+- gate: 403 / 200 / 403 / 200 sesuai token; login 200 + 2 Set-Cookie.
+- complete 8% (1/13); quiz skor 100 → sertifikat terbit; GET certificate 200.
+- CSRF kosong → 403.
+
+**Belum produksi:** ini DEV-grade. Session tanpa expiry server-side & rotasi, password tidak diverifikasi (hanya whitelist email), penyimpanan JSON file (bukan Postgres). Jangan dipakai untuk user sungguhan sebelum itu.
+
 ## Yang BELUM ada (jangan dikira sudah)
 
-- Login/session, course progres, sertifikat (LearnDash)
 - Checkout/Xendit + webhook
 - Penyimpanan lead permanen + relay ke Jojo (sekarang hanya echo JSON)
 - GA4/Meta/Clarity — sengaja tidak dipasang; butuh sign-off Udin (lihat todo)

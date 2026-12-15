@@ -1,0 +1,256 @@
+{
+  "source": "LearnDash production (academy.dconsulting.id), baca-only 15 Des 2026",
+  "courses": [
+    {
+      "slug": "mahir-pajak-bonus-workshop",
+      "sku": "CRS14",
+      "title": "Mahir Pajak UMKM dalam 21 Hari (Bonus)",
+      "lessons": [
+        {
+          "id": "l73209",
+          "wp_id": 73209,
+          "title": "1. Pengantar Hukum Pajak (2 Video)",
+          "kind": "text",
+          "order": 1,
+          "topics": 0
+        },
+        {
+          "id": "l73210",
+          "wp_id": 73210,
+          "title": "2. KUP A (6 Video)",
+          "kind": "text",
+          "order": 2,
+          "topics": 0
+        },
+        {
+          "id": "l73211",
+          "wp_id": 73211,
+          "title": "3. Jenis Penghasilan (12 Video)",
+          "kind": "text",
+          "order": 3,
+          "topics": 0
+        },
+        {
+          "id": "l73212",
+          "wp_id": 73212,
+          "title": "4. Unifikasi (5 Video)",
+          "kind": "text",
+          "order": 4,
+          "topics": 0
+        },
+        {
+          "id": "l73213",
+          "wp_id": 73213,
+          "title": "5. e-Bupot (4 Video)",
+          "kind": "text",
+          "order": 5,
+          "topics": 0
+        },
+        {
+          "id": "l73214",
+          "wp_id": 73214,
+          "title": "6. PPN (7 Video)",
+          "kind": "text",
+          "order": 6,
+          "topics": 0
+        },
+        {
+          "id": "l73215",
+          "wp_id": 73215,
+          "title": "7. e-Faktur (5 Video)",
+          "kind": "text",
+          "order": 7,
+          "topics": 0
+        },
+        {
+          "id": "l73216",
+          "wp_id": 73216,
+          "title": "8. PPh Orang Pribadi (7 Video)",
+          "kind": "text",
+          "order": 8,
+          "topics": 0
+        },
+        {
+          "id": "l73217",
+          "wp_id": 73217,
+          "title": "9. PPh Badan (8 Video)",
+          "kind": "text",
+          "order": 9,
+          "topics": 0
+        },
+        {
+          "id": "l73218",
+          "wp_id": 73218,
+          "title": "10. Tarif Pajak UMKM &amp; PT Perorangan (2 Video)",
+          "kind": "text",
+          "order": 10,
+          "topics": 0
+        },
+        {
+          "id": "l73219",
+          "wp_id": 73219,
+          "title": "11. BPHTB (1 Video)",
+          "kind": "text",
+          "order": 11,
+          "topics": 0
+        },
+        {
+          "id": "l73220",
+          "wp_id": 73220,
+          "title": "12. Akuntansi Perpajakan (1 Video)",
+          "kind": "text",
+          "order": 12,
+          "topics": 0
+        },
+        {
+          "id": "l73221",
+          "wp_id": 73221,
+          "title": "13. Contoh Studi Kasus Beserta Penjelasannya (4 Video)",
+          "kind": "text",
+          "order": 13,
+          "topics": 0
+        }
+      ],
+      "gate": {
+        "kind": "token",
+        "param": "token",
+        "value_ref": "env:DC_BONUS_TOKEN"
+      }
+    },
+    {
+      "slug": "mahir-pajak-umkm-dalam-21-hari",
+      "sku": "CRS14",
+      "title": "Mahir Pajak UMKM dalam 21 Hari",
+      "lessons": [
+        {
+          "id": "l64041",
+          "wp_id": 64041,
+          "title": "Pengantar Hukum Pajak",
+          "kind": "text",
+          "order": 1,
+          "topics": 2
+        },
+        {
+          "id": "l33809",
+          "wp_id": 33809,
+          "title": "Ketentuan Umum dan Tata Cara Perpajakan (KUP)",
+          "kind": "text",
+          "order": 2,
+          "topics": 6
+        },
+        {
+          "id": "l34481",
+          "wp_id": 34481,
+          "title": "Jenis Penghasilan",
+          "kind": "text",
+          "order": 3,
+          "topics": 12
+        },
+        {
+          "id": "l34485",
+          "wp_id": 34485,
+          "title": "Unifikasi",
+          "kind": "text",
+          "order": 4,
+          "topics": 5
+        },
+        {
+          "id": "l34478",
+          "wp_id": 34478,
+          "title": "e-BUPOT",
+          "kind": "text",
+          "order": 5,
+          "topics": 4
+        },
+        {
+          "id": "l64091",
+          "wp_id": 64091,
+          "title": "Pajak Pertambahan Nilai (PPN)",
+          "kind": "text",
+          "order": 6,
+          "topics": 7
+        },
+        {
+          "id": "l35712",
+          "wp_id": 35712,
+          "title": "e-Faktur Perpajakan",
+          "kind": "text",
+          "order": 7,
+          "topics": 5
+        },
+        {
+          "id": "l64130",
+          "wp_id": 64130,
+          "title": "Pajak Penghasilan Orang Pribadi (PPh OP)",
+          "kind": "text",
+          "order": 8,
+          "topics": 7
+        },
+        {
+          "id": "l34483",
+          "wp_id": 34483,
+          "title": "Pajak Penghasilan Badan (PPh Badan)",
+          "kind": "text",
+          "order": 9,
+          "topics": 8
+        },
+        {
+          "id": "l33923",
+          "wp_id": 33923,
+          "title": "Tarif Pajak UMKM & PT Perorangan",
+          "kind": "text",
+          "order": 10,
+          "topics": 2
+        },
+        {
+          "id": "l64178",
+          "wp_id": 64178,
+          "title": "Bea Perolehan Hak Atas Tanah dan Bangunan (BPHTB)",
+          "kind": "text",
+          "order": 11,
+          "topics": 1
+        },
+        {
+          "id": "l64188",
+          "wp_id": 64188,
+          "title": "Akuntansi Perpajakan",
+          "kind": "text",
+          "order": 12,
+          "topics": 1
+        },
+        {
+          "id": "l34487",
+          "wp_id": 34487,
+          "title": "Contoh Studi Kasus Beserta Penjelasannya",
+          "kind": "text",
+          "order": 13,
+          "topics": 4
+        },
+        {
+          "id": "l71975",
+          "wp_id": 71975,
+          "title": "UPDATE Peraturan Pajak",
+          "kind": "text",
+          "order": 14,
+          "topics": 1
+        },
+        {
+          "id": "l35588",
+          "wp_id": 35588,
+          "title": "BONUS Template Perhitungan Pajak",
+          "kind": "text",
+          "order": 15,
+          "topics": 3
+        },
+        {
+          "id": "l35805",
+          "wp_id": 35805,
+          "title": "Pembelajaran Pajak Komplit",
+          "kind": "text",
+          "order": 16,
+          "topics": 1
+        }
+      ]
+    }
+  ]
+}

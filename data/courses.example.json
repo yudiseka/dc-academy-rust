@@ -1,14 +1,31 @@
 {
-  "_catatan": "CONTOH. Tidak di-load otomatis. Salin ke courses.json lalu isi dari data asli — jangan mengarang lesson.",
   "courses": [
     {
       "slug": "contoh-course",
-      "sku": "CRS01",
-      "title": "Contoh Course — ganti dengan judul asli",
+      "sku": "CRS14",
+      "title": "Contoh Course",
+      "gate": { "kind": "token", "param": "token", "value_ref": "env:DC_BONUS_TOKEN" },
       "lessons": [
-        { "id": "l1", "title": "Pendahuluan", "kind": "text", "order": 1 },
-        { "id": "l2", "title": "Materi inti", "kind": "video", "order": 2 },
-        { "id": "l3", "title": "Latihan", "kind": "quiz", "order": 3 }
+        { "id": "l1", "title": "Pengantar", "kind": "text", "order": 1, "wp_id": 0, "topics": 0 },
+        {
+          "id": "l2",
+          "title": "Kuis Singkat",
+          "kind": "quiz",
+          "order": 2,
+          "wp_id": 0,
+          "topics": 0,
+          "quiz": {
+            "pass_score": 70,
+            "questions": [
+              {
+                "id": "q1",
+                "prompt": "Contoh pertanyaan?",
+                "correct": 1,
+                "options": ["Salah", "Benar", "Ragu"]
+              }
+            ]
+          }
+        }
       ]
     }
   ]

@@ -1,4 +1,5 @@
 //! dc-academy-rust — parallel rewrite, tidak menyentuh produksi.
+pub mod auth;
 pub mod course;
 pub mod course_data;
 pub mod course_render;

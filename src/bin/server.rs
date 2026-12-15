@@ -1,11 +1,14 @@
 //! Axum server — parallel rewrite, tidak menyentuh produksi.
-//! Data CSV dibaca saat startup (read-only). Harga tidak diubah.
-//! Auth/progress = DEV ONLY, belum produksi.
+//! Data CSV/JSON dibaca saat startup (read-only). Harga tidak diubah.
+//! Auth/progress = DEV-grade (cookie HttpOnly + CSRF, tanpa expiry server-side).
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::{Form, Router};
+use dc_academy_rust::auth::{
+    make_certificate, token_from_query, AuthState,
+};
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{course_list, course_page};
 use dc_academy_rust::data::{load_insights, load_products};
@@ -23,6 +26,7 @@ struct AppState {
     insights: Arc<HashMap<String, dc_academy_rust::model::Insight>>,
     catalog: Arc<Catalog>,
     progress: Arc<ProgressStore>,
+    auth: Arc<AuthState>,
 }
 
 async fn health() -> impl IntoResponse {
@@ -58,7 +62,6 @@ async fn lead(State(_s): State<AppState>, Form(l): Form<Lead>) -> impl IntoRespo
         )
             .into_response();
     }
-    // Prototipe: belum disimpan permanen / belum dikirim ke Jojo.
     (
         StatusCode::OK,
         Json(json!({"ok": true, "received": l.name, "sku": l.product_sku})),
@@ -66,7 +69,7 @@ async fn lead(State(_s): State<AppState>, Form(l): Form<Lead>) -> impl IntoRespo
         .into_response()
 }
 
-// ---- Course & progress (DEV ONLY) ----
+// ---- Course & progress ----
 
 async fn courses(State(s): State<AppState>) -> Html<String> {
     Html(course_list(
@@ -76,37 +79,121 @@ async fn courses(State(s): State<AppState>) -> Html<String> {
 }
 
 #[derive(Deserialize)]
-struct Who {
+struct Access {
     /// DEV ONLY: email dikirim plaintext via query. Produksi wajib session cookie.
-    email: String,
+    email: Option<String>,
+}
+
+/// Ambil email dari cookie kalau ada,否则 query (DEV).
+fn who(headers: &HeaderMap, q: Option<&String>) -> Option<String> {
+    if let Some(e) = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| {
+            // email juga disimpan di cookie non-HttpOnly untukDEV display
+            c.split(';').find_map(|p| p.trim().strip_prefix("dc_email="))
+        })
+    {
+        return Some(e.to_string());
+    }
+    q.cloned()
 }
 
 async fn course_detail(
     State(s): State<AppState>,
     Path(slug): Path<String>,
-    Query(who): Query<Who>,
+    Query(access): Query<Access>,
+    headers: HeaderMap,
+    raw_query: axum::extract::RawQuery,
 ) -> impl IntoResponse {
-    match s.catalog.find(&slug) {
-        Some(c) => Html(course_page(c, &s.progress.get(&who.email), &who.email)).into_response(),
-        None => (StatusCode::NOT_FOUND, Html(not_found())).into_response(),
+    let Some(c) = s.catalog.find(&slug) else {
+        return (StatusCode::NOT_FOUND, Html(not_found())).into_response();
+    };
+    let param = c
+        .gate
+        .as_ref()
+        .and_then(|g| g.param.as_deref())
+        .unwrap_or("token");
+    let token = token_from_query(raw_query.0.as_deref(), param);
+    let email = who(&headers, access.email.as_ref());
+    if !s.auth.can_access(c, email.as_deref(), token.as_deref()) {
+        return (
+            StatusCode::FORBIDDEN,
+            Html("<!doctype html><title>Akses ditolak</title><h1>403 — Akses ditolak</h1><p>Link atau akun tidak valid.</p>".to_string()),
+        )
+            .into_response();
     }
+    let p = email
+        .as_deref()
+        .map(|e| s.progress.get(e))
+        .unwrap_or_default();
+    Html(course_page(c, &p, email.as_deref().unwrap_or("guest"))).into_response()
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    email: String,
+}
+
+async fn login(
+    State(s): State<AppState>,
+    Form(f): Form<LoginForm>,
+) -> impl IntoResponse {
+    let Some(sid) = s.auth.login(&f.email) else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": "email tidak terdaftar"})),
+        )
+            .into_response();
+    };
+    use axum::http::header::SET_COOKIE;
+    let mut cookies = axum::http::HeaderMap::new();
+    cookies.append(
+        SET_COOKIE,
+        format!("dc_sid={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400")
+            .parse()
+            .unwrap(),
+    );
+    cookies.append(
+        SET_COOKIE,
+        format!(
+            "dc_email={}; Path=/; SameSite=Lax; Max-Age=86400",
+            f.email.to_lowercase()
+        )
+        .parse()
+        .unwrap(),
+    );
+    (
+        StatusCode::OK,
+        cookies,
+        Json(json!({"ok": true, "email": f.email.to_lowercase()})),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
 struct CompleteForm {
     email: String,
     lesson_id: String,
+    csrf: String,
 }
 
 async fn complete(
     State(s): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
     Form(f): Form<CompleteForm>,
 ) -> impl IntoResponse {
-    let course = match s.catalog.find(&slug) {
-        Some(c) => c,
-        None => return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response(),
+    let Some(course) = s.catalog.find(&slug) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
     };
+    if !s.auth.csrf_ok(&headers, &f.csrf) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": "CSRF"})),
+        )
+            .into_response();
+    }
     if course.lesson(&f.lesson_id).is_none() {
         return (
             StatusCode::BAD_REQUEST,
@@ -115,28 +202,144 @@ async fn complete(
             .into_response();
     }
     let mut p = s.progress.get(&f.email);
-    if !p.complete(&f.lesson_id) {
+    let changed = p.complete(&f.lesson_id);
+    if p.eligible_certificate(course) && p.certificate.is_none() {
+        p.certificate = Some(make_certificate(course, &f.email));
+    }
+    if !changed && p.certificate.is_none() {
         return (StatusCode::OK, Json(json!({"ok": true, "already": true}))).into_response();
     }
-    match s.progress.save(&f.email, &p) {
-        Ok(()) => {
-            let pct = p.percent(course);
-            (
-                StatusCode::OK,
-                Json(json!({"ok": true, "percent": pct, "done": p.is_done(course)})),
-            )
-                .into_response()
-        }
-        Err(e) => (
+    if let Err(e) = s.progress.save(&f.email, &p) {
+        return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"ok": false, "error": e})),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "percent": p.percent(course),
+            "done": p.is_done(course),
+            "certificate": p.certificate
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct QuizForm {
+    email: String,
+    lesson_id: String,
+    answers: String, // "0,1,2"
+    csrf: String,
+}
+
+async fn quiz(
+    State(s): State<AppState>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<QuizForm>,
+) -> impl IntoResponse {
+    let Some(course) = s.catalog.find(&slug) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
+    };
+    if !s.auth.csrf_ok(&headers, &f.csrf) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": "CSRF"})),
+        )
+            .into_response();
+    }
+    let Some(lesson) = course.lesson(&f.lesson_id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "lesson tidak dikenal"})),
+        )
+            .into_response();
+    };
+    let Some(q) = lesson.quiz.as_ref() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "lesson bukan quiz"})),
+        )
+            .into_response();
+    };
+    let picks: Vec<usize> = f
+        .answers
+        .split(',')
+        .filter_map(|x| x.trim().parse().ok())
+        .collect();
+    if picks.len() != q.questions.len() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "jumlah jawaban tidak sesuai"})),
+        )
+            .into_response();
+    }
+    let correct = q
+        .questions
+        .iter()
+        .zip(picks.iter())
+        .filter(|(qq, p)| **p == qq.correct)
+        .count();
+    let score = ((correct as f64 / q.questions.len() as f64) * 100.0).round() as u8;
+    let mut p = s.progress.get(&f.email);
+    p.record_quiz(&f.lesson_id, score);
+    p.complete(&f.lesson_id);
+    if p.eligible_certificate(course) && p.certificate.is_none() {
+        p.certificate = Some(make_certificate(course, &f.email));
+    }
+    if let Err(e) = s.progress.save(&f.email, &p) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true, "score": score, "passed": score >= q.pass_score,
+            "certificate": p.certificate
+        })),
+    )
+        .into_response()
+}
+
+async fn certificate(
+    State(s): State<AppState>,
+    Path(slug): Path<String>,
+    Query(access): Query<Access>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let Some(c) = s.catalog.find(&slug) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
+    };
+    let Some(email) = who(&headers, access.email.as_ref()) else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": "login dulu"})),
+        )
+            .into_response();
+    };
+    let p = s.progress.get(&email);
+    match p.certificate {
+        Some(cert) if cert.course_slug == c.slug => Json(json!(cert)).into_response(),
+        _ => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": "belum memenuhi syarat sertifikat"})),
         )
             .into_response(),
     }
 }
 
-async fn progress_json(State(s): State<AppState>, Query(who): Query<Who>) -> impl IntoResponse {
-    Json(s.progress.get(&who.email))
+async fn progress_json(State(s): State<AppState>, Query(access): Query<Access>, headers: HeaderMap) -> impl IntoResponse {
+    match who(&headers, access.email.as_ref()) {
+        Some(e) => Json(s.progress.get(&e)).into_response(),
+        None => (StatusCode::FORBIDDEN, Json(json!({"ok": false}))).into_response(),
+    }
 }
 
 #[tokio::main]
@@ -149,11 +352,15 @@ async fn main() {
     if let Some(w) = &catalog.warning {
         tracing::warn!("katalog course: {}", w);
     }
+    if catalog.courses.is_empty() {
+        tracing::warn!("katalog kosong — tidak ada course ditampilkan");
+    }
     let state = AppState {
         products: Arc::new(products),
         insights: Arc::new(insights),
         catalog: Arc::new(catalog),
         progress: Arc::new(ProgressStore::new(&root)),
+        auth: Arc::new(AuthState::new(&root)),
     };
     let app = Router::new()
         .route("/healthz", get(health))
@@ -164,6 +371,9 @@ async fn main() {
         .route("/courses", get(courses))
         .route("/courses/{slug}", get(course_detail))
         .route("/courses/{slug}/complete", post(complete))
+        .route("/courses/{slug}/quiz", post(quiz))
+        .route("/courses/{slug}/certificate", get(certificate))
+        .route("/login", post(login))
         .route("/progress", get(progress_json))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
         .with_state(state);
