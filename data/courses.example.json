@@ -1,0 +1,15 @@
+{
+  "_catatan": "CONTOH. Tidak di-load otomatis. Salin ke courses.json lalu isi dari data asli — jangan mengarang lesson.",
+  "courses": [
+    {
+      "slug": "contoh-course",
+      "sku": "CRS01",
+      "title": "Contoh Course — ganti dengan judul asli",
+      "lessons": [
+        { "id": "l1", "title": "Pendahuluan", "kind": "text", "order": 1 },
+        { "id": "l2", "title": "Materi inti", "kind": "video", "order": 2 },
+        { "id": "l3", "title": "Latihan", "kind": "quiz", "order": 3 }
+      ]
+    }
+  ]
+}

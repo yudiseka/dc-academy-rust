@@ -7,8 +7,13 @@ Status: **prototipe/fondasi**. TIDAK terhubung ke academy produksi. Tidak mengub
 ```
 src/model.rs    Product, Insight, Lead (harga disalin, tidak dihitung)
 src/data.rs     loader CSV read-only dari /home/ubuntu/dconsulting/data/
-src/render.rs   katalog + halaman produk + guard (myr.id, [ISI], H1)
-src/bin/server.rs   Axum server: /healthz, /, /katalog, /p/{slug}, /leads
+src/render.rs     katalog + halaman produk + guard (myr.id, [ISI], H1)
+src/course.rs     model Lesson/Course/Progress + DevSession
+src/course_data.rs    loader data/courses.json (verifikasi SKU ke produk.csv)
+src/course_render.rs  render daftar course + detail + progress bar
+src/progress_store.rs store progres per-user (JSON file, DEV)
+src/bin/server.rs   Axum: /healthz, /, /katalog, /p/{slug}, /leads,
+                    /courses, /courses/{slug}, /courses/{slug}/complete, /progress
 ```
 
 Build target: `x86_64-unknown-linux-musl` → binary statis ~1,4 MB.
@@ -26,6 +31,34 @@ curl /p/tidak-ada                  -> 404
 ```
 
 Harga di halaman diverifikasi terhadap `data/produk.csv` WTM01: `2500000` (normal), `1888000` (bundling). Guard menolak `myr.id` dan `[ISI]`.
+
+## Course & progres (fitur yang diminta)
+
+Sumber: `data/courses.json`. **Belum diisi** — hanya `courses.example.json` (contoh, tidak di-load). Kalau file belum ada, server log warning dan **tidak menampilkan course palsu**. Isi dari data LearnDash asli sebelum dipakai.
+
+Format (array atau `{ "courses": [...] }`):
+```
+{ "slug":"contoh-course", "sku":"CRS01", "title":"...",
+  "lessons":[{"id":"l1","title":"...","kind":"text|video|quiz","order":1}] }
+```
+SKU divalidasi ke `produk.csv`; lesson duplikat/ `[ISI]` ditolak.
+
+Endpoint (DEV ONLY — email via query string, **bukan auth produksi**):
+```
+GET  /courses
+GET  /courses/{slug}?email=...          -> HTML + progress bar
+POST /courses/{slug}/complete           -> form email + lesson_id
+GET  /progress?email=...                -> JSON {"completed":[...]}
+```
+
+Uji nyata (15 Des 2026, fixture `courses.example.json`):
+- `/courses` 200 (0,0004 dtk), `/courses/contoh-course` 200 (0,0005 dtk)
+- complete `l1` → 33%, `l2` → 67%, `l3` → 100% `done:true`
+- lesson_id ngawur → 400; progres tersimpan ke `data/progress/<email>.json`
+- email dengan `../` disanitasi (tetap di folder progress)
+- Tanpa `courses.json`: warning, katalog kosong — tidak mengarang data.
+
+**Belum produksi:** login/session (cookie HttpOnly + CSRF), Postgres, sertifikat nyata. Jangan dipakai untuk user sungguhan sebelum itu.
 
 ## Deploy Fly.io
 
