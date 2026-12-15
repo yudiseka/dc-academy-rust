@@ -83,10 +83,26 @@ impl Db {
                      issued_at BIGINT NOT NULL
                  );
                  CREATE INDEX IF NOT EXISTS dc_cert_email_idx
-                     ON dc_certificates(email, course_slug);",
+                     ON dc_certificates(email, course_slug);
+                 CREATE TABLE IF NOT EXISTS dc_allowed_email (
+                     email TEXT PRIMARY KEY,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );",
             )
             .await
             .map_err(|e| format!("DB init: {e}"))
+    }
+
+    pub async fn email_allowed(&self, email: &str) -> bool {
+        self.client
+            .query_opt(
+                "SELECT 1 FROM dc_allowed_email WHERE lower(email)=lower($1)",
+                &[&email],
+            )
+            .await
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     pub async fn session_put(&self, sid: &str, email: &str) -> Result<(), String> {

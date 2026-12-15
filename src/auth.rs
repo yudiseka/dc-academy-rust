@@ -1,58 +1,46 @@
-//! Auth & akses (DEV-grade).
-//! - Session: cookie HttpOnly + CSRF token. Bukan produksi (tanpa expiry server-side).
+//! Auth & akses.
+//! - Session: cookie HttpOnly + CSRF token di Neon.
 //! - Token gate: dibandingkan dengan env var, bukan hardcode.
-//! - Enrollment: daftar email dari data/enrollments.json (baca-only).
+//! - Whitelist email: tabel dc_allowed_email di Neon (di-seed dari penjualan).
 //! Tidak menyimpan password/token rahasia di repo.
-use crate::course::{Certificate, Course, Enrollments};
+use crate::course::{Certificate, Course};
 use crate::db::Db;
 use axum::http::HeaderMap;
-use std::fs;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct AuthState {
     db: Arc<Db>,
-    emails: Arc<Vec<String>>,
 }
 
 impl AuthState {
-    pub fn new(root: &str, db: Arc<Db>) -> Self {
-        let path = Path::new(root).join("data/enrollments.json");
-        let emails: Vec<String> = match fs::read_to_string(&path) {
-            Ok(s) => serde_json::from_str::<Enrollments>(&s)
-                .map(|e| e.emails)
-                .unwrap_or_default(),
-            Err(_) => vec![],
-        };
-        Self {
-            db,
-            emails: Arc::new(emails),
-        }
+    pub fn new(_root: &str, db: Arc<Db>) -> Self {
+        Self { db }
     }
 
-    pub fn is_known_email(&self, email: &str) -> bool {
-        self.emails
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(email))
+    pub async fn is_known_email(&self, email: &str) -> bool {
+        self.db.email_allowed(email).await
     }
 
-    pub fn enrolled(&self, email: &str) -> bool {
-        self.is_known_email(email)
+    pub async fn enrolled(&self, email: &str) -> bool {
+        self.is_known_email(email).await
     }
 
     /// Cek akses. Guest boleh lolos hanya jika course tidak punya gate.
-    pub fn can_access(&self, course: &Course, email: Option<&str>, token: Option<&str>) -> bool {
+    pub async fn can_access(&self, course: &Course, email: Option<&str>, token: Option<&str>) -> bool {
         let Some(g) = course.gate.as_ref() else {
             return true;
         };
         match g.kind.as_str() {
             "token" => match course.token() {
                 Some(expected) => token.map(|t| t == expected).unwrap_or(false),
-                None => false, // token belum diset di env -> tutup, jangan open by default
+                None => false,
             },
-            "enrolled" => email.map(|e| self.enrolled(e)).unwrap_or(false),
+            "enrolled" => match email {
+                Some(e) => self.enrolled(e).await,
+                None => false,
+            },
             _ => false,
         }
     }
@@ -60,7 +48,7 @@ impl AuthState {
     /// Login sederhana: email harus terdaftar, sandi tidak disimpan di sini.
     /// Produksi: verifikasi hash (argon2) + rate limit.
     pub async fn login(&self, email: &str) -> Option<String> {
-        if !self.is_known_email(email) {
+        if !self.is_known_email(email).await {
             return None;
         }
         let sid = format!("sid-{:016x}", now_nanos());

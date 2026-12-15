@@ -10,7 +10,9 @@ use dc_academy_rust::auth::{
     make_certificate, token_from_query, AuthState,
 };
 use dc_academy_rust::course_data::{load_courses, Catalog};
-use dc_academy_rust::course_render::{course_list, course_page};
+use dc_academy_rust::course_render::{
+    certificate_page, course_list, course_page, lesson_page, login_done, login_page,
+};
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
 use dc_academy_rust::db::Db;
@@ -111,7 +113,7 @@ async fn course_detail(
         .unwrap_or("token");
     let token = token_from_query(raw_query.0.as_deref(), param);
     let email = who(&s, &headers, access.email.as_ref()).await;
-    if !s.auth.can_access(c, email.as_deref(), token.as_deref()) {
+    if !s.auth.can_access(c, email.as_deref(), token.as_deref()).await {
         return (
             StatusCode::FORBIDDEN,
             Html("<!doctype html><title>Akses ditolak</title><h1>403 — Akses ditolak</h1><p>Link atau akun tidak valid.</p>".to_string()),
@@ -123,12 +125,54 @@ async fn course_detail(
         None => serde_json::Value::Null,
     };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(course_page(c, &p, email.as_deref().unwrap_or("guest"))).into_response()
+    Html(course_page(c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers))).into_response()
+}
+
+async fn lesson_detail(
+    State(s): State<AppState>,
+    Path((slug, lid)): Path<(String, String)>,
+    Query(access): Query<Access>,
+    headers: HeaderMap,
+    raw_query: axum::extract::RawQuery,
+) -> impl IntoResponse {
+    let Some(c) = s.catalog.find(&slug) else {
+        return (StatusCode::NOT_FOUND, Html("404".to_string())).into_response();
+    };
+    let param = c.gate.as_ref().and_then(|g| g.param.as_deref()).unwrap_or("token");
+    let token = token_from_query(raw_query.0.as_deref(), param);
+    let email = who(&s, &headers, access.email.as_ref()).await;
+    if !s.auth.can_access(c, email.as_deref(), token.as_deref()).await {
+        return (StatusCode::FORBIDDEN, Html("403 — akses ditolak".to_string())).into_response();
+    }
+    let Some(l) = c.lesson(&lid) else {
+        return (StatusCode::NOT_FOUND, Html("404 — lesson".to_string())).into_response();
+    };
+    let v = match email.as_deref() {
+        Some(e) => s.db.progress_get(e).await,
+        None => serde_json::Value::Null,
+    };
+    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    Html(lesson_page(c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers)))
+        .into_response()
 }
 
 #[derive(Deserialize)]
 struct LoginForm {
     email: String,
+    #[serde(default)]
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LoginQuery {
+    #[serde(default)]
+    next: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+async fn login_get(Query(q): Query<LoginQuery>) -> impl IntoResponse {
+    Html(login_page(q.next.as_deref(), q.error.as_deref()))
 }
 
 async fn login(
@@ -137,8 +181,8 @@ async fn login(
 ) -> impl IntoResponse {
     let Some(sid) = s.auth.login(&f.email).await else {
         return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"ok": false, "error": "email tidak terdaftar"})),
+            StatusCode::SEE_OTHER,
+            [(axum::http::header::LOCATION, "/login?error=Email%20tidak%20terdaftar".to_string())],
         )
             .into_response();
     };
@@ -150,21 +194,29 @@ async fn login(
             .parse()
             .unwrap(),
     );
-    cookies.append(
-        SET_COOKIE,
-        format!(
-            "dc_email={}; Path=/; SameSite=Lax; Max-Age=86400",
-            f.email.to_lowercase()
-        )
-        .parse()
-        .unwrap(),
-    );
+    // sid juga tersedia untuk form CSRF via halaman (bukan cookie) — form
+    // mengambilnya dari render server, lihat csrf_of().
+    let next = f
+        .next
+        .filter(|n| n.starts_with('/') && !n.starts_with("//"))
+        .unwrap_or_else(|| "/courses".into());
     (
-        StatusCode::OK,
+        StatusCode::SEE_OTHER,
         cookies,
-        Json(json!({"ok": true, "email": f.email.to_lowercase()})),
+        [(axum::http::header::LOCATION, next)],
     )
         .into_response()
+}
+
+fn csrf_of(headers: &HeaderMap) -> String {
+    headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| {
+            c.split(';').find_map(|p| p.trim().strip_prefix("dc_sid="))
+        })
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -349,11 +401,27 @@ async fn certificate(
         )
             .into_response();
     };
-    match s.db.cert_get(&email, &c.slug).await {
-        Some(cert) => Json(cert).into_response(),
+    let p: dc_academy_rust::course::Progress = serde_json::from_value(
+        s.db.progress_get(&email).await,
+    ).unwrap_or_default();
+    let cert = match s.db.cert_get(&email, &c.slug).await {
+        Some(v) => Some(v),
+        None if p.eligible_certificate(c) => {
+            let cert = make_certificate(c, &email);
+            let _ = s.db.cert_put(&cert.code, &email, &c.slug, cert.issued_at as i64).await;
+            Some(serde_json::to_value(&cert).unwrap())
+        }
+        None => None,
+    };
+    match cert {
+        Some(v) => {
+            let cert: dc_academy_rust::course::Certificate =
+                serde_json::from_value(v).unwrap_or_else(|_| make_certificate(c, &email));
+            Html(certificate_page(&cert, &c.title)).into_response()
+        }
         None => (
             StatusCode::FORBIDDEN,
-            Json(json!({"ok": false, "error": "belum memenuhi syarat sertifikat"})),
+            Html("Selesaikan semua lesson dulu untuk mendapat sertifikat.".to_string()),
         )
             .into_response(),
     }
@@ -400,10 +468,11 @@ async fn main() {
         .route("/leads", post(lead))
         .route("/courses", get(courses))
         .route("/courses/{slug}", get(course_detail))
+        .route("/courses/{slug}/lessons/{lid}", get(lesson_detail))
         .route("/courses/{slug}/complete", post(complete))
         .route("/courses/{slug}/quiz", post(quiz))
         .route("/courses/{slug}/certificate", get(certificate))
-        .route("/login", post(login))
+        .route("/login", get(login_get).post(login))
         .route("/progress", get(progress_json))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
         .with_state(state);
