@@ -65,6 +65,10 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
         topics: usize,
         #[serde(default)]
         quiz: Option<crate::course::Quiz>,
+        #[serde(default)]
+        content_html: String,
+        #[serde(default)]
+        source_url: String,
     }
 
     let parsed: RawRoot = match serde_json::from_str(&raw) {
@@ -117,6 +121,8 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
                 wp_id: l.wp_id,
                 topics: l.topics,
                 quiz: l.quiz,
+                content_html: l.content_html,
+                source_url: l.source_url,
             });
         }
         lessons.sort_by_key(|l| l.order);

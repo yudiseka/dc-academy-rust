@@ -462,8 +462,8 @@ async fn main() {
     };
     let app = Router::new()
         .route("/healthz", get(health))
-        .route("/", get(index))
-        .route("/katalog", get(index))
+        .route("/", get(courses))
+        .route("/katalog", get(courses))
         .route("/p/{slug}", get(product))
         .route("/leads", post(lead))
         .route("/courses", get(courses))

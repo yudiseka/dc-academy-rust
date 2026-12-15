@@ -1,256 +1,314 @@
 {
-  "source": "LearnDash production (academy.dconsulting.id), baca-only 15 Des 2026",
-  "courses": [
+ "source": "LearnDash production (academy.dconsulting.id), baca-only 15 Des 2026",
+ "courses": [
+  {
+   "slug": "mahir-pajak-bonus-workshop",
+   "sku": "CRS14",
+   "title": "Mahir Pajak UMKM dalam 21 Hari (Bonus)",
+   "lessons": [
     {
-      "slug": "mahir-pajak-bonus-workshop",
-      "sku": "CRS14",
-      "title": "Mahir Pajak UMKM dalam 21 Hari (Bonus)",
-      "lessons": [
-        {
-          "id": "l73209",
-          "wp_id": 73209,
-          "title": "1. Pengantar Hukum Pajak (2 Video)",
-          "kind": "text",
-          "order": 1,
-          "topics": 0
-        },
-        {
-          "id": "l73210",
-          "wp_id": 73210,
-          "title": "2. KUP A (6 Video)",
-          "kind": "text",
-          "order": 2,
-          "topics": 0
-        },
-        {
-          "id": "l73211",
-          "wp_id": 73211,
-          "title": "3. Jenis Penghasilan (12 Video)",
-          "kind": "text",
-          "order": 3,
-          "topics": 0
-        },
-        {
-          "id": "l73212",
-          "wp_id": 73212,
-          "title": "4. Unifikasi (5 Video)",
-          "kind": "text",
-          "order": 4,
-          "topics": 0
-        },
-        {
-          "id": "l73213",
-          "wp_id": 73213,
-          "title": "5. e-Bupot (4 Video)",
-          "kind": "text",
-          "order": 5,
-          "topics": 0
-        },
-        {
-          "id": "l73214",
-          "wp_id": 73214,
-          "title": "6. PPN (7 Video)",
-          "kind": "text",
-          "order": 6,
-          "topics": 0
-        },
-        {
-          "id": "l73215",
-          "wp_id": 73215,
-          "title": "7. e-Faktur (5 Video)",
-          "kind": "text",
-          "order": 7,
-          "topics": 0
-        },
-        {
-          "id": "l73216",
-          "wp_id": 73216,
-          "title": "8. PPh Orang Pribadi (7 Video)",
-          "kind": "text",
-          "order": 8,
-          "topics": 0
-        },
-        {
-          "id": "l73217",
-          "wp_id": 73217,
-          "title": "9. PPh Badan (8 Video)",
-          "kind": "text",
-          "order": 9,
-          "topics": 0
-        },
-        {
-          "id": "l73218",
-          "wp_id": 73218,
-          "title": "10. Tarif Pajak UMKM &amp; PT Perorangan (2 Video)",
-          "kind": "text",
-          "order": 10,
-          "topics": 0
-        },
-        {
-          "id": "l73219",
-          "wp_id": 73219,
-          "title": "11. BPHTB (1 Video)",
-          "kind": "text",
-          "order": 11,
-          "topics": 0
-        },
-        {
-          "id": "l73220",
-          "wp_id": 73220,
-          "title": "12. Akuntansi Perpajakan (1 Video)",
-          "kind": "text",
-          "order": 12,
-          "topics": 0
-        },
-        {
-          "id": "l73221",
-          "wp_id": 73221,
-          "title": "13. Contoh Studi Kasus Beserta Penjelasannya (4 Video)",
-          "kind": "text",
-          "order": 13,
-          "topics": 0
-        }
-      ],
-      "gate": {
-        "kind": "token",
-        "param": "token",
-        "value_ref": "env:DC_BONUS_TOKEN"
-      }
+     "id": "l73209",
+     "wp_id": 73209,
+     "title": "1. Pengantar Hukum Pajak (2 Video)",
+     "kind": "text",
+     "order": 1,
+     "topics": 2,
+     "content_html": "<p>Memahami dasar hukum pajak akan membantu pengusaha menghindari masalah hukum terkait pajak, mengambil keputusan bisnis yang lebih baik, dan merencanakan strategi perpajakan yang efektif untuk jangka panjang.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/1-pengantar-hukum-pajak-2-video/"
     },
     {
-      "slug": "mahir-pajak-umkm-dalam-21-hari",
-      "sku": "CRS14",
-      "title": "Mahir Pajak UMKM dalam 21 Hari",
-      "lessons": [
-        {
-          "id": "l64041",
-          "wp_id": 64041,
-          "title": "Pengantar Hukum Pajak",
-          "kind": "text",
-          "order": 1,
-          "topics": 2
-        },
-        {
-          "id": "l33809",
-          "wp_id": 33809,
-          "title": "Ketentuan Umum dan Tata Cara Perpajakan (KUP)",
-          "kind": "text",
-          "order": 2,
-          "topics": 6
-        },
-        {
-          "id": "l34481",
-          "wp_id": 34481,
-          "title": "Jenis Penghasilan",
-          "kind": "text",
-          "order": 3,
-          "topics": 12
-        },
-        {
-          "id": "l34485",
-          "wp_id": 34485,
-          "title": "Unifikasi",
-          "kind": "text",
-          "order": 4,
-          "topics": 5
-        },
-        {
-          "id": "l34478",
-          "wp_id": 34478,
-          "title": "e-BUPOT",
-          "kind": "text",
-          "order": 5,
-          "topics": 4
-        },
-        {
-          "id": "l64091",
-          "wp_id": 64091,
-          "title": "Pajak Pertambahan Nilai (PPN)",
-          "kind": "text",
-          "order": 6,
-          "topics": 7
-        },
-        {
-          "id": "l35712",
-          "wp_id": 35712,
-          "title": "e-Faktur Perpajakan",
-          "kind": "text",
-          "order": 7,
-          "topics": 5
-        },
-        {
-          "id": "l64130",
-          "wp_id": 64130,
-          "title": "Pajak Penghasilan Orang Pribadi (PPh OP)",
-          "kind": "text",
-          "order": 8,
-          "topics": 7
-        },
-        {
-          "id": "l34483",
-          "wp_id": 34483,
-          "title": "Pajak Penghasilan Badan (PPh Badan)",
-          "kind": "text",
-          "order": 9,
-          "topics": 8
-        },
-        {
-          "id": "l33923",
-          "wp_id": 33923,
-          "title": "Tarif Pajak UMKM & PT Perorangan",
-          "kind": "text",
-          "order": 10,
-          "topics": 2
-        },
-        {
-          "id": "l64178",
-          "wp_id": 64178,
-          "title": "Bea Perolehan Hak Atas Tanah dan Bangunan (BPHTB)",
-          "kind": "text",
-          "order": 11,
-          "topics": 1
-        },
-        {
-          "id": "l64188",
-          "wp_id": 64188,
-          "title": "Akuntansi Perpajakan",
-          "kind": "text",
-          "order": 12,
-          "topics": 1
-        },
-        {
-          "id": "l34487",
-          "wp_id": 34487,
-          "title": "Contoh Studi Kasus Beserta Penjelasannya",
-          "kind": "text",
-          "order": 13,
-          "topics": 4
-        },
-        {
-          "id": "l71975",
-          "wp_id": 71975,
-          "title": "UPDATE Peraturan Pajak",
-          "kind": "text",
-          "order": 14,
-          "topics": 1
-        },
-        {
-          "id": "l35588",
-          "wp_id": 35588,
-          "title": "BONUS Template Perhitungan Pajak",
-          "kind": "text",
-          "order": 15,
-          "topics": 3
-        },
-        {
-          "id": "l35805",
-          "wp_id": 35805,
-          "title": "Pembelajaran Pajak Komplit",
-          "kind": "text",
-          "order": 16,
-          "topics": 1
-        }
-      ]
+     "id": "l73210",
+     "wp_id": 73210,
+     "title": "2. KUP A (6 Video)",
+     "kind": "text",
+     "order": 2,
+     "topics": 6,
+     "content_html": "<p>Dengan menguasai KUP, pengusaha dapat memastikan kepatuhan terhadap peraturan perpajakan, menghindari denda dan sanksi, serta membangun reputasi bisnis yang baik.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/2-kup-a-6-video/"
+    },
+    {
+     "id": "l73211",
+     "wp_id": 73211,
+     "title": "3. Jenis Penghasilan (12 Video)",
+     "kind": "text",
+     "order": 3,
+     "topics": 12,
+     "content_html": "<p>Memahami jenis-jenis penghasilan akan membantu pengusaha menghitung pajak terutang dengan akurat, mengoptimalkan penghematan pajak, dan menghindari kesalahan dalam pelaporan pajak.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/3-jenis-penghasilan-12-video/"
+    },
+    {
+     "id": "l73212",
+     "wp_id": 73212,
+     "title": "4. Unifikasi (5 Video)",
+     "kind": "text",
+     "order": 4,
+     "topics": 5,
+     "content_html": "<p>Memahami konsep unifikasi akan membantu pengusaha beradaptasi dengan perubahan peraturan perpajakan, menyederhanakan proses perpajakan, dan mengurangi beban administratif.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/4-unifikasi-5-video/"
+    },
+    {
+     "id": "l73213",
+     "wp_id": 73213,
+     "title": "5. e-Bupot (4 Video)",
+     "kind": "text",
+     "order": 5,
+     "topics": 4,
+     "content_html": "<p>Penggunaan e-Bupot akan meningkatkan efisiensi dalam pelaporan pajak, mengurangi risiko kesalahan, dan mempercepat proses verifikasi oleh pihak pajak.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/5-e-bupot-4-video/"
+    },
+    {
+     "id": "l73214",
+     "wp_id": 73214,
+     "title": "6. PPN (7 Video)",
+     "kind": "text",
+     "order": 6,
+     "topics": 7,
+     "content_html": "<p>Memahami PPN akan membantu pengusaha menghitung harga jual produk atau jasa secara tepat, mengklaim kredit pajak input, dan menghindari potensi kerugian akibat kesalahan perhitungan PPN.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/6-ppn-7-video/"
+    },
+    {
+     "id": "l73215",
+     "wp_id": 73215,
+     "title": "7. e-Faktur (5 Video)",
+     "kind": "text",
+     "order": 7,
+     "topics": 5,
+     "content_html": "<p>Penggunaan e-faktur akan meningkatkan akuntabilitas dan transparansi dalam transaksi bisnis, mempermudah proses audit, dan mengurangi risiko terjadinya kesalahan pencatatan.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/7-e-faktur-5-video/"
+    },
+    {
+     "id": "l73216",
+     "wp_id": 73216,
+     "title": "8. PPh Orang Pribadi (7 Video)",
+     "kind": "text",
+     "order": 8,
+     "topics": 7,
+     "content_html": "<p>Memahami PPh Orang Pribadi akan membantu pengusaha yang juga merupakan wajib pajak pribadi mengoptimalkan penghematan pajak, menghindari beban pajak yang berlebihan, dan merencanakan perpajakan pribadi secara efektif.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/8-pph-orang-pribadi-7-video/"
+    },
+    {
+     "id": "l73217",
+     "wp_id": 73217,
+     "title": "9. PPh Badan (8 Video)",
+     "kind": "text",
+     "order": 9,
+     "topics": 8,
+     "content_html": "<p>Memahami PPh Badan akan membantu pengusaha mengelola pajak perusahaan secara efisien, memaksimalkan keuntungan, dan membuat keputusan investasi yang lebih baik.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/9-pph-badan-8-video/"
+    },
+    {
+     "id": "l73218",
+     "wp_id": 73218,
+     "title": "10. Tarif Pajak UMKM &amp; PT Perorangan (2 Video)",
+     "kind": "text",
+     "order": 10,
+     "topics": 2,
+     "content_html": "<p>Dengan memahami insentif pajak untuk UMKM dan PT Perorangan, pengusaha dapat memanfaatkan berbagai fasilitas yang diberikan pemerintah untuk mengembangkan bisnisnya.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/10-tarif-pajak-umkm-pt-perorangan-2-video/"
+    },
+    {
+     "id": "l73219",
+     "wp_id": 73219,
+     "title": "11. BPHTB (1 Video)",
+     "kind": "text",
+     "order": 11,
+     "topics": 1,
+     "content_html": "<p>Memahami BPHTB akan membantu pengusaha menghitung biaya perolehan aset tetap secara akurat, merencanakan strategi investasi properti, dan menghindari biaya tambahan yang tidak perlu.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/11-bphtb-1-video/"
+    },
+    {
+     "id": "l73220",
+     "wp_id": 73220,
+     "title": "12. Akuntansi Perpajakan (1 Video)",
+     "kind": "text",
+     "order": 12,
+     "topics": 1,
+     "content_html": "<p>Akuntansi perpajakan yang baik akan menghasilkan laporan keuangan yang akurat dan sesuai dengan ketentuan perpajakan, meningkatkan kepercayaan investor, dan memudahkan proses audit.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/12-akuntansi-perpajakan-1-video/"
+    },
+    {
+     "id": "l73221",
+     "wp_id": 73221,
+     "title": "13. Contoh Studi Kasus Beserta Penjelasannya (4 Video)",
+     "kind": "text",
+     "order": 13,
+     "topics": 4,
+     "content_html": "<p>Pada modul ini Anda akan diarahkan untuk mempelajari perpajakan terkait dengan beberapa contoh studi kasus yang dapat Anda pelajari melalui penjelasan pada modul ini. Studi kasus terdiri dari:</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-bonus-workshop/lessons/13-contoh-studi-kasus-beserta-penjelasannya-4-video/"
     }
-  ]
+   ],
+   "gate": {
+    "kind": "token",
+    "param": "token",
+    "value_ref": "env:DC_BONUS_TOKEN"
+   }
+  },
+  {
+   "slug": "mahir-pajak-umkm-dalam-21-hari",
+   "sku": "CRS14",
+   "title": "Mahir Pajak UMKM dalam 21 Hari",
+   "lessons": [
+    {
+     "id": "l64041",
+     "wp_id": 64041,
+     "title": "Pengantar Hukum Pajak",
+     "kind": "text",
+     "order": 1,
+     "topics": 2,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/pengantar-hukum-pajak/"
+    },
+    {
+     "id": "l33809",
+     "wp_id": 33809,
+     "title": "Ketentuan Umum dan Tata Cara Perpajakan (KUP)",
+     "kind": "text",
+     "order": 2,
+     "topics": 6,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/ketentuan-umum-dan-tata-cara-perpajakan-kup/"
+    },
+    {
+     "id": "l34481",
+     "wp_id": 34481,
+     "title": "Jenis Penghasilan",
+     "kind": "text",
+     "order": 3,
+     "topics": 12,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/jenis-penghasilan/"
+    },
+    {
+     "id": "l34485",
+     "wp_id": 34485,
+     "title": "Unifikasi",
+     "kind": "text",
+     "order": 4,
+     "topics": 5,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/unifikasi/"
+    },
+    {
+     "id": "l34478",
+     "wp_id": 34478,
+     "title": "e-BUPOT",
+     "kind": "text",
+     "order": 5,
+     "topics": 4,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/e-bupot/"
+    },
+    {
+     "id": "l64091",
+     "wp_id": 64091,
+     "title": "Pajak Pertambahan Nilai (PPN)",
+     "kind": "text",
+     "order": 6,
+     "topics": 7,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/pajak-pertambahan-nilai-ppn/"
+    },
+    {
+     "id": "l35712",
+     "wp_id": 35712,
+     "title": "e-Faktur Perpajakan",
+     "kind": "text",
+     "order": 7,
+     "topics": 5,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/e-faktur-perpajakan/"
+    },
+    {
+     "id": "l64130",
+     "wp_id": 64130,
+     "title": "Pajak Penghasilan Orang Pribadi (PPh OP)",
+     "kind": "text",
+     "order": 8,
+     "topics": 7,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/pajak-penghasilan-orang-pribadi-pph-op/"
+    },
+    {
+     "id": "l34483",
+     "wp_id": 34483,
+     "title": "Pajak Penghasilan Badan (PPh Badan)",
+     "kind": "text",
+     "order": 9,
+     "topics": 8,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/pajak-penghasilan-badan-pph-badan/"
+    },
+    {
+     "id": "l33923",
+     "wp_id": 33923,
+     "title": "Tarif Pajak UMKM & PT Perorangan",
+     "kind": "text",
+     "order": 10,
+     "topics": 2,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/tarif-pajak-umkm-pt-perorangan/"
+    },
+    {
+     "id": "l64178",
+     "wp_id": 64178,
+     "title": "Bea Perolehan Hak Atas Tanah dan Bangunan (BPHTB)",
+     "kind": "text",
+     "order": 11,
+     "topics": 1,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/bea-perolehan-hak-atas-tanah-dan-bangunan-bphtb/"
+    },
+    {
+     "id": "l64188",
+     "wp_id": 64188,
+     "title": "Akuntansi Perpajakan",
+     "kind": "text",
+     "order": 12,
+     "topics": 1,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/akuntansi-perpajakan/"
+    },
+    {
+     "id": "l34487",
+     "wp_id": 34487,
+     "title": "Contoh Studi Kasus Beserta Penjelasannya",
+     "kind": "text",
+     "order": 13,
+     "topics": 4,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/contoh-studi-kasus-beserta-penjelasannya/"
+    },
+    {
+     "id": "l71975",
+     "wp_id": 71975,
+     "title": "UPDATE Peraturan Pajak",
+     "kind": "text",
+     "order": 14,
+     "topics": 1,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/update-peraturan-pajak/"
+    },
+    {
+     "id": "l35588",
+     "wp_id": 35588,
+     "title": "BONUS Template Perhitungan Pajak",
+     "kind": "text",
+     "order": 15,
+     "topics": 3,
+     "content_html": "<p>Materi video tersedia di LearnDash. Buka link di bawah.</p>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/bonus-template-perhitungan-pajak/"
+    },
+    {
+     "id": "l35805",
+     "wp_id": 35805,
+     "title": "Pembelajaran Pajak Komplit",
+     "kind": "text",
+     "order": 16,
+     "topics": 1,
+     "content_html": "<p class=\"wp-block-paragraph\">Memahami perpajakan adalah penting bagi keberhasilan bisnis Anda, tetapi memang ada momen ketika membutuhkan bantuan ahli untuk mengatasi masalah yang lebih kompleks. Tax Advisory Membership (TAM) dirancang untuk membantu Anda mengatasi masalah perpajakan usaha yang lebih sulit, memberikan panduan dan saran ahli dari para profesional pajak yang berpengalaman.</p>\n\n\n\n<h2 class=\"wp-block-heading\">Tax Advisory Membership</h2>\n\n\n\n<p class=\"wp-block-paragraph\">Dapatkan keuntungan maksimal dari bisnis Anda dengan bergabung dalam Tax Advisory Membership (TAM)! TAM adalah program yang dirancang untuk membantu Anda mengelola dan memaksimalkan potensi bisnis Anda dengan memberikan panduan dan saran ahli dalam hal perpajakan.</p>\n\n\n\n<h3 class=\"wp-block-heading\">Tanya Jawab dengan Konsultan Pajak Profesional</h3>\n\n\n\n<p class=\"wp-block-paragraph\">Dengan menjadi anggota TAM, Anda akan memiliki akses ke ahli pajak profesional yang akan membantu Anda memecahkan masalah perpajakan yang mungkin Anda hadapi, memberikan saran tentang strategi pajak yang tepat untuk bisnis Anda, serta membimbing Anda dalam melaksanakan kewajiban pajak Anda dengan benar dan efisien.</p>\n\n\n\n<p class=\"wp-block-paragraph\">Jangan biarkan masalah perpajakan menghambat pertumbuhan bisnis Anda! Bergabunglah dengan TAM sekarang dan nikmati diskusi yang lebih detail tentang permasalahan perpajakan usaha Anda. Daftarkan diri Anda sekarang dan rasakan manfaatnya!</p>\n\n\n\n<figure class=\"wp-block-image size-large is-resized\"><img fetchpriority=\"high\" decoding=\"async\" src=\"https://academy.dconsulting.id/wp-content/uploads/2023/01/thumbnail-TAX-ADVISORY-MEMBERSHIP-1024x576.png\" alt=\"\" class=\"wp-image-51126\" style=\"width:512px;height:288px\" width=\"512\" height=\"288\"/></figure>\n\n\n\n<h3 class=\"wp-block-heading\">DISKON 10% Khusus Anda sebagai Member Mahir Pajak</h3>\n\n\n\n<p class=\"wp-block-paragraph\">Dapatkan kesempatan untuk bergabung dengan Tax Advisory Membership (TAM) dan manfaatkan keahlian para ahli pajak untuk mengatasi masalah perpajakan usaha Anda. Daftar sekarang dengan menggunakan kode kupon promo spesial kami &#8220;<strong>EXCLUSIVESALE10%</strong>&#8221; <strong>dan nikmati diskon 10%</strong> untuk biaya pendaftaran!</p>\n\n\n\n<p class=\"wp-block-paragraph\">Tunggu apa lagi, manfaatkan kesempatan ini sekarang juga dan dapatkan akses ke berbagai layanan TAM yang dapat membantu Anda mengelola dan memaksimalkan potensi bisnis Anda. Klik tombol berikut untuk mendaftar dengan kode kupon promo &#8220;<strong>EXCLUSIVESALE10%</strong>&#8221; dan mulai memperbaiki situasi pajak bisnis Anda hari ini!</p>\n\n\n\n<div class=\"wp-block-buttons is-layout-flex wp-block-buttons-is-layout-flex\">\n<div class=\"wp-block-button is-style-fill\"><a class=\"wp-block-button__link has-luminous-vivid-amber-background-color has-background wp-element-button\" href=\"https://academy.dconsulting.id/cartflows_step/landing-page-tam/?utm_source=Course&utm_medium=Mahir+Pajak&utm_campaign=TAM&utm_id=Offer\"><strong>INFO TAM SELENGKAPNYA</strong></a></div>\n</div>",
+     "source_url": "https://academy.dconsulting.id/courses/mahir-pajak-umkm-dalam-21-hari/lessons/whats-next/"
+    }
+   ]
+  }
+ ]
 }

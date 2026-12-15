@@ -49,6 +49,12 @@ pub struct Lesson {
     pub topics: usize,
     #[serde(default)]
     pub quiz: Option<Quiz>,
+    /// Materi asli dari LearnDash (HTML ringan: paragraf). Tidak mengarang isi.
+    #[serde(default)]
+    pub content_html: String,
+    /// Link ke lesson asli di LearnDash untuk video/topic (tidak di-embed).
+    #[serde(default)]
+    pub source_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

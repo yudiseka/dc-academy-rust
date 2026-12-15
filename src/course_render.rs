@@ -163,57 +163,61 @@ pub fn lesson_page(
     csrf: &str,
 ) -> String {
     let done = progress.completed.iter().any(|c| c == &lesson.id);
+    let total = course.lessons.len();
+    let pct = if total == 0 { 0 } else { progress.completed.len() * 100 / total };
+    let idx = lesson.order.saturating_sub(1);
+    let prev = if idx > 0 { course.lessons.get(idx - 1) } else { None };
+    let next = course.lessons.get(idx + 1);
+    let nav = format!(
+        "<div class=nav>{}<span>Halaman {} dari {}</span>{}</div>",
+        prev.map(|l| format!("<a href='/courses/{s}/lessons/{id}'>← Sebelumnya</a>",
+            s=esc(&course.slug), id=esc(&l.id))).unwrap_or_default(),
+        lesson.order, total,
+        next.map(|l| format!("<a href='/courses/{s}/lessons/{id}'>Berikutnya →</a>",
+            s=esc(&course.slug), id=esc(&l.id))).unwrap_or_default(),
+    );
     let action = if done {
         "<p><span class=done>✓ Sudah ditandai selesai</span></p>".to_string()
     } else if email.eq_ignore_ascii_case("guest") {
-        "<p><a class=btn href='/login'>Login untuk menyimpan progres</a></p>".to_string()
+        "<p><a class=btn href='/login?next='>Login untuk menyimpan progres</a></p>".to_string()
     } else {
         format!(
             "<form method=post action='/courses/{slug}/complete'>\
 <input type=hidden name=email value='{email}'>\
 <input type=hidden name=lesson_id value='{id}'>\
 <input type=hidden name=csrf value='{csrf}'>\
-<p><button type=submit>Tandai selesai</button></p></form>",
-            slug = esc(&course.slug),
-            email = esc(email),
-            id = esc(&lesson.id),
-            csrf = esc(csrf)
+<p><button class=btn type=submit>Tandai selesai & lanjut</button></p></form>",
+            slug=esc(&course.slug), email=esc(email), id=esc(&lesson.id), csrf=esc(csrf)
         )
     };
     let quiz = match &lesson.quiz {
         Some(q) => format!(
             "<div class=card><h2>Kuis</h2><p>Nilai lulus: {}</p><ol>{}</ol></div>",
             q.pass_score,
-            q.questions
-                .iter()
-                .map(|x| format!("<li>{}</li>", esc(&x.prompt)))
-                .collect::<String>()
+            q.questions.iter().map(|x| format!("<li>{}</li>", esc(&x.prompt))).collect::<String>()
         ),
         None => String::new(),
     };
+    let video = if lesson.topics > 0 && !lesson.source_url.is_empty() {
+        format!("<p><a class=btn href='{}' target=_blank rel=noopener>Buka {} video di LearnDash ↗</a></p>",
+            esc(&lesson.source_url), lesson.topics)
+    } else if !lesson.source_url.is_empty() {
+        format!("<p><a href='{}' target=_blank rel=noopener>Buka materi asli di LearnDash ↗</a></p>",
+            esc(&lesson.source_url))
+    } else { String::new() };
     shell(
         &lesson.title,
         &format!(
-            "<p><a href='/courses/{slug}'>← {course}</a></p>\
-<h1>{title}</h1><p class=muted>Materi: {kind} · urutan {order}{wp}</p>\
-<div class=card><p>Materi asli tersimpan di LearnDash. Halaman ini menyimpan progres & sertifikat.</p></div>\
-{quiz}{action}",
-            slug = esc(&course.slug),
-            course = esc(&course.title),
-            title = esc(&lesson.title),
-            kind = match lesson.kind {
-                crate::course::LessonKind::Text => "teks",
-                crate::course::LessonKind::Video => "video",
-                crate::course::LessonKind::Quiz => "kuis",
-            },
-            order = lesson.order,
-            wp = if lesson.wp_id > 0 {
-                format!(" · ID asli {}", lesson.wp_id)
-            } else {
-                String::new()
-            },
-            quiz = quiz,
-            action = action
+            "<div class=crumb><a href='/courses'>My Courses</a> / <a href='/courses/{slug}'>{course}</a></div>\
+<h1>{title}</h1>\
+<p class=muted>Progres {pct}% · {order}/{total} materi</p>\
+<div class=bar><span style='width:{pct}%'></span></div>\
+<div class=lesson-body>{content}</div>\
+{video}{quiz}{nav}{action}",
+            slug=esc(&course.slug), course=esc(&course.title), title=esc(&lesson.title),
+            pct=pct, order=lesson.order, total=total,
+            content=lesson.content_html,
+            video=video, quiz=quiz, nav=nav, action=action
         ),
     )
 }
