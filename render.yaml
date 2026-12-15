@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: dc-academy-rust
+    runtime: docker
+    plan: free
+    region: singapore
+    repo: https://github.com/yudiseka/dc-academy-rust.git
+    branch: default
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DC_DATA_ROOT
+        value: /app
+      - key: RUST_LOG
+        value: info
+      - key: DATABASE_URL
+        sync: false # isi manual di Render Dashboard (Neon connection string)
+      - key: DC_BONUS_TOKEN
+        sync: false # isi manual di Render Dashboard (token gate bonus)

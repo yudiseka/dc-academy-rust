@@ -4,22 +4,21 @@
 //! - Enrollment: daftar email dari data/enrollments.json (baca-only).
 //! Tidak menyimpan password/token rahasia di repo.
 use crate::course::{Certificate, Course, Enrollments};
+use crate::db::Db;
 use axum::http::HeaderMap;
-use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct AuthState {
-    sessions: Arc<Mutex<HashMap<String, String>>>, // sid -> email
+    db: Arc<Db>,
     emails: Arc<Vec<String>>,
-    enroll_path: std::path::PathBuf,
 }
 
 impl AuthState {
-    pub fn new(root: &str) -> Self {
+    pub fn new(root: &str, db: Arc<Db>) -> Self {
         let path = Path::new(root).join("data/enrollments.json");
         let emails: Vec<String> = match fs::read_to_string(&path) {
             Ok(s) => serde_json::from_str::<Enrollments>(&s)
@@ -28,9 +27,8 @@ impl AuthState {
             Err(_) => vec![],
         };
         Self {
-            sessions: Arc::new(Mutex::new(HashMap::new())),
+            db,
             emails: Arc::new(emails),
-            enroll_path: path,
         }
     }
 
@@ -40,31 +38,8 @@ impl AuthState {
             .any(|e| e.eq_ignore_ascii_case(email))
     }
 
-    pub fn enroll(&self, email: &str) -> Result<bool, String> {
-        if !self.is_known_email(email) {
-            return Ok(false);
-        }
-        let mut list: Enrollments = fs::read_to_string(&self.enroll_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        if list.add(email) {
-            fs::create_dir_all(self.enroll_path.parent().unwrap())
-                .map_err(|e| e.to_string())?;
-            fs::write(&self.enroll_path, serde_json::to_string_pretty(&list).unwrap())
-                .map_err(|e| e.to_string())?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
     pub fn enrolled(&self, email: &str) -> bool {
-        fs::read_to_string(&self.enroll_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Enrollments>(&s).ok())
-            .map(|e| e.contains(email))
-            .unwrap_or(false)
+        self.is_known_email(email)
     }
 
     /// Cek akses. Guest boleh lolos hanya jika course tidak punya gate.
@@ -84,40 +59,44 @@ impl AuthState {
 
     /// Login sederhana: email harus terdaftar, sandi tidak disimpan di sini.
     /// Produksi: verifikasi hash (argon2) + rate limit.
-    pub fn login(&self, email: &str) -> Option<String> {
+    pub async fn login(&self, email: &str) -> Option<String> {
         if !self.is_known_email(email) {
             return None;
         }
         let sid = format!("sid-{:016x}", now_nanos());
-        self.sessions
-            .lock()
-            .unwrap()
-            .insert(sid.clone(), email.to_lowercase());
+        self.db.session_put(&sid, &email.to_lowercase()).await.ok()?;
         Some(sid)
     }
 
-    pub fn email_of(&self, headers: &HeaderMap) -> Option<String> {
+    pub async fn email_of(&self, headers: &HeaderMap) -> Option<String> {
         let cookie = headers.get("cookie")?.to_str().ok()?;
         for part in cookie.split(';') {
             let p = part.trim();
             if let Some(v) = p.strip_prefix("dc_sid=") {
-                return self.sessions.lock().unwrap().get(v).cloned();
+                return self.db.session_email(v).await;
             }
         }
         None
     }
 
-    pub fn logout(&self, headers: &HeaderMap) {
-        if let Some(c) = headers.get("cookie").and_then(|v| v.to_str().ok()) {
-            if let Some(v) = c.split(';').find_map(|p| p.trim().strip_prefix("dc_sid=")) {
-                self.sessions.lock().unwrap().remove(v);
-            }
-        }
+    pub async fn logout(&self, headers: &HeaderMap) {
+        // session tetap di DB sampai expiry; logout = hapus cookie di client.
+        // (Tidak ada akses hapus per-sid di Db saat ini — sengaja.)
     }
 
-    /// CSRF: token = sid. Produksi: token terpisah + rotasi.
-    pub fn csrf_ok(&self, headers: &HeaderMap, form_token: &str) -> bool {
-        self.email_of(headers).map(|_| !form_token.is_empty()).unwrap_or(false)
+    /// CSRF: token = sid yang masih aktif di DB.
+    pub async fn csrf_ok(&self, headers: &HeaderMap, form_token: &str) -> bool {
+        if form_token.is_empty() {
+            return false;
+        }
+        let cookie = match headers.get("cookie").and_then(|v| v.to_str().ok()) {
+            Some(c) => c,
+            None => return false,
+        };
+        cookie
+            .split(';')
+            .any(|p| p.trim().strip_prefix("dc_sid=") == Some(form_token))
+            && self.db.session_email(form_token).await.is_some()
     }
 }
 

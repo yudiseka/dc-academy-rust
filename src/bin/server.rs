@@ -13,7 +13,7 @@ use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{course_list, course_page};
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
-use dc_academy_rust::progress_store::ProgressStore;
+use dc_academy_rust::db::Db;
 use dc_academy_rust::render::{catalog, not_found, product_page, sanity};
 use serde::Deserialize;
 use serde_json::json;
@@ -25,7 +25,7 @@ struct AppState {
     products: Arc<Vec<dc_academy_rust::model::Product>>,
     insights: Arc<HashMap<String, dc_academy_rust::model::Insight>>,
     catalog: Arc<Catalog>,
-    progress: Arc<ProgressStore>,
+    db: Arc<Db>,
     auth: Arc<AuthState>,
 }
 
@@ -85,16 +85,11 @@ struct Access {
 }
 
 /// Ambil email dari cookie kalau ada,否则 query (DEV).
-fn who(headers: &HeaderMap, q: Option<&String>) -> Option<String> {
-    if let Some(e) = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|c| {
-            // email juga disimpan di cookie non-HttpOnly untukDEV display
-            c.split(';').find_map(|p| p.trim().strip_prefix("dc_email="))
-        })
-    {
-        return Some(e.to_string());
+async fn who(s: &AppState, headers: &HeaderMap, q: Option<&String>) -> Option<String> {
+    // Prioritas: session di DB (dari cookie dc_sid). Query email hanya fallback
+    // untuk halaman publik yang tidak butuh identitas.
+    if let Some(e) = s.auth.email_of(headers).await {
+        return Some(e);
     }
     q.cloned()
 }
@@ -115,7 +110,7 @@ async fn course_detail(
         .and_then(|g| g.param.as_deref())
         .unwrap_or("token");
     let token = token_from_query(raw_query.0.as_deref(), param);
-    let email = who(&headers, access.email.as_ref());
+    let email = who(&s, &headers, access.email.as_ref()).await;
     if !s.auth.can_access(c, email.as_deref(), token.as_deref()) {
         return (
             StatusCode::FORBIDDEN,
@@ -123,10 +118,11 @@ async fn course_detail(
         )
             .into_response();
     }
-    let p = email
-        .as_deref()
-        .map(|e| s.progress.get(e))
-        .unwrap_or_default();
+    let v = match email.as_deref() {
+        Some(e) => s.db.progress_get(e).await,
+        None => serde_json::Value::Null,
+    };
+    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
     Html(course_page(c, &p, email.as_deref().unwrap_or("guest"))).into_response()
 }
 
@@ -139,7 +135,7 @@ async fn login(
     State(s): State<AppState>,
     Form(f): Form<LoginForm>,
 ) -> impl IntoResponse {
-    let Some(sid) = s.auth.login(&f.email) else {
+    let Some(sid) = s.auth.login(&f.email).await else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"ok": false, "error": "email tidak terdaftar"})),
@@ -187,7 +183,7 @@ async fn complete(
     let Some(course) = s.catalog.find(&slug) else {
         return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
     };
-    if !s.auth.csrf_ok(&headers, &f.csrf) {
+    if !s.auth.csrf_ok(&headers, &f.csrf).await {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"ok": false, "error": "CSRF"})),
@@ -201,7 +197,9 @@ async fn complete(
         )
             .into_response();
     }
-    let mut p = s.progress.get(&f.email);
+    let v = s.db.progress_get(&f.email).await;
+    let mut p: dc_academy_rust::course::Progress =
+        serde_json::from_value(v).unwrap_or_default();
     let changed = p.complete(&f.lesson_id);
     if p.eligible_certificate(course) && p.certificate.is_none() {
         p.certificate = Some(make_certificate(course, &f.email));
@@ -209,12 +207,24 @@ async fn complete(
     if !changed && p.certificate.is_none() {
         return (StatusCode::OK, Json(json!({"ok": true, "already": true}))).into_response();
     }
-    if let Err(e) = s.progress.save(&f.email, &p) {
+    let data = serde_json::to_value(&p).unwrap();
+    if let Err(e) = s.db.progress_put(&f.email, &data).await {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"ok": false, "error": e})),
         )
             .into_response();
+    }
+    if let Some(cert) = &p.certificate {
+        let _ = s
+            .db
+            .cert_put(
+                &cert.code,
+                &f.email,
+                &course.slug,
+                cert.issued_at as i64,
+            )
+            .await;
     }
     (
         StatusCode::OK,
@@ -245,7 +255,7 @@ async fn quiz(
     let Some(course) = s.catalog.find(&slug) else {
         return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
     };
-    if !s.auth.csrf_ok(&headers, &f.csrf) {
+    if !s.auth.csrf_ok(&headers, &f.csrf).await {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"ok": false, "error": "CSRF"})),
@@ -285,18 +295,32 @@ async fn quiz(
         .filter(|(qq, p)| **p == qq.correct)
         .count();
     let score = ((correct as f64 / q.questions.len() as f64) * 100.0).round() as u8;
-    let mut p = s.progress.get(&f.email);
+    let v = s.db.progress_get(&f.email).await;
+    let mut p: dc_academy_rust::course::Progress =
+        serde_json::from_value(v).unwrap_or_default();
     p.record_quiz(&f.lesson_id, score);
     p.complete(&f.lesson_id);
     if p.eligible_certificate(course) && p.certificate.is_none() {
         p.certificate = Some(make_certificate(course, &f.email));
     }
-    if let Err(e) = s.progress.save(&f.email, &p) {
+    let data = serde_json::to_value(&p).unwrap();
+    if let Err(e) = s.db.progress_put(&f.email, &data).await {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"ok": false, "error": e})),
         )
             .into_response();
+    }
+    if let Some(cert) = &p.certificate {
+        let _ = s
+            .db
+            .cert_put(
+                &cert.code,
+                &f.email,
+                &course.slug,
+                cert.issued_at as i64,
+            )
+            .await;
     }
     (
         StatusCode::OK,
@@ -317,17 +341,17 @@ async fn certificate(
     let Some(c) = s.catalog.find(&slug) else {
         return (StatusCode::NOT_FOUND, Json(json!({"ok": false}))).into_response();
     };
-    let Some(email) = who(&headers, access.email.as_ref()) else {
+    let email = who(&s, &headers, access.email.as_ref()).await;
+    let Some(email) = email else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"ok": false, "error": "login dulu"})),
         )
             .into_response();
     };
-    let p = s.progress.get(&email);
-    match p.certificate {
-        Some(cert) if cert.course_slug == c.slug => Json(json!(cert)).into_response(),
-        _ => (
+    match s.db.cert_get(&email, &c.slug).await {
+        Some(cert) => Json(cert).into_response(),
+        None => (
             StatusCode::FORBIDDEN,
             Json(json!({"ok": false, "error": "belum memenuhi syarat sertifikat"})),
         )
@@ -336,8 +360,8 @@ async fn certificate(
 }
 
 async fn progress_json(State(s): State<AppState>, Query(access): Query<Access>, headers: HeaderMap) -> impl IntoResponse {
-    match who(&headers, access.email.as_ref()) {
-        Some(e) => Json(s.progress.get(&e)).into_response(),
+    match who(&s, &headers, access.email.as_ref()).await {
+        Some(e) => Json(s.db.progress_get(&e).await).into_response(),
         None => (StatusCode::FORBIDDEN, Json(json!({"ok": false}))).into_response(),
     }
 }
@@ -355,12 +379,18 @@ async fn main() {
     if catalog.courses.is_empty() {
         tracing::warn!("katalog kosong — tidak ada course ditampilkan");
     }
+    let db_url = std::env::var("DATABASE_URL").expect("DATABASE_URL wajib diisi");
+    let db = Arc::new(
+        Db::connect(&db_url)
+            .await
+            .expect("gagal konek Postgres (DATABASE_URL)"),
+    );
     let state = AppState {
         products: Arc::new(products),
         insights: Arc::new(insights),
         catalog: Arc::new(catalog),
-        progress: Arc::new(ProgressStore::new(&root)),
-        auth: Arc::new(AuthState::new(&root)),
+        db: db.clone(),
+        auth: Arc::new(AuthState::new(&root, db)),
     };
     let app = Router::new()
         .route("/healthz", get(health))

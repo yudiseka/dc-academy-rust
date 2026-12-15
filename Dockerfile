@@ -1,23 +1,20 @@
-# Dockerfile — build binary Rust statis (musl), jalankan di image scratch kecil.
-# Tidak menyimpan kredensial. Data CSV di-copy read-only.
-
+# Build di image Rust resmi (glibc), jalankan di bookworm-slim.
+# Tidak ada kredensial di image — DATABASE_URL & DC_BONUS_TOKEN lewat env Render.
 FROM rust:1.100-slim-bookworm AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends musl-tools ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-RUN rustup target add x86_64-unknown-linux-musl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo build --release --bins --target x86_64-unknown-linux-musl
+RUN cargo build --release --bins
 
-FROM scratch
-COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/dc-academy-server /dc-academy-server
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-# Data sumber. Di produksi bisa diganti mount/secret bila sumber berubah.
-# File contoh; courses.json diisi dari data LearnDash asli (tidak di-commit bila sensitif).
-COPY data/produk.csv data/wawasan.csv /app/data/
-COPY data/courses.example.json /app/data/
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /app/target/release/dc-academy-server /usr/local/bin/dc-academy-server
+COPY data/produk.csv data/wawasan.csv data/courses.json /app/data/
+COPY data/enrollments.example.json /app/data/enrollments.json
 WORKDIR /app
 ENV PORT=8080 DC_DATA_ROOT=/app RUST_LOG=info
 EXPOSE 8080
-ENTRYPOINT ["/dc-academy-server"]
+CMD ["/usr/local/bin/dc-academy-server"]

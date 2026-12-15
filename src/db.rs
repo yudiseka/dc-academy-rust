@@ -1,0 +1,184 @@
+//! Postgres store (Neon) — session, progress, sertifikat.
+//! Tidak menyimpan token gate / password. Koneksi dari env DATABASE_URL.
+use postgres_rustls::MakeTlsConnector;
+use rustls::{ClientConfig, RootCertStore};
+use serde_json::Value;
+use std::sync::Arc;
+use tokio_postgres::{Client, NoTls};
+use tokio_rustls::TlsConnector;
+use webpki_roots::TLS_SERVER_ROOTS;
+
+#[derive(Clone)]
+pub struct Db {
+    client: Arc<Client>,
+}
+
+impl Db {
+    /// url diformat ulang: buang channel_binding (tidak didukung driver ini).
+    fn clean_url(url: &str) -> String {
+        url.split('&')
+            .filter(|p| !p.starts_with("channel_binding="))
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    pub async fn connect(url: &str) -> Result<Self, String> {
+        let url = Self::clean_url(url);
+        let mut roots = RootCertStore::empty();
+        roots.extend(TLS_SERVER_ROOTS.iter().cloned());
+        let cfg = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let tls = TlsConnector::from(Arc::new(cfg));
+        let connector = MakeTlsConnector::new(tls);
+        let (client, connection) = tokio_postgres::connect(&url, connector)
+            .await
+            .map_err(|e| format!("DB connect: {e}"))?;
+        tokio::spawn(async move {
+            if let Err(e) = connection.await {
+                tracing::warn!("DB connection closed: {e}");
+            }
+        });
+        let db = Self {
+            client: Arc::new(client),
+        };
+        db.init().await?;
+        Ok(db)
+    }
+
+    /// Fallback tanpa TLS (hanya untuk local test, bukan produksi).
+    pub async fn connect_insecure(url: &str) -> Result<Self, String> {
+        let (client, connection) = tokio_postgres::connect(url, NoTls)
+            .await
+            .map_err(|e| format!("DB connect: {e}"))?;
+        tokio::spawn(async move {
+            if let Err(e) = connection.await {
+                tracing::warn!("DB connection closed: {e}");
+            }
+        });
+        let db = Self {
+            client: Arc::new(client),
+        };
+        db.init().await?;
+        Ok(db)
+    }
+
+    async fn init(&self) -> Result<(), String> {
+        self.client
+            .batch_execute(
+                "CREATE TABLE IF NOT EXISTS dc_sessions (
+                     sid TEXT PRIMARY KEY,
+                     email TEXT NOT NULL,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_progress (
+                     email TEXT PRIMARY KEY,
+                     data JSONB NOT NULL,
+                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_certificates (
+                     code TEXT PRIMARY KEY,
+                     email TEXT NOT NULL,
+                     course_slug TEXT NOT NULL,
+                     issued_at BIGINT NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS dc_cert_email_idx
+                     ON dc_certificates(email, course_slug);",
+            )
+            .await
+            .map_err(|e| format!("DB init: {e}"))
+    }
+
+    pub async fn session_put(&self, sid: &str, email: &str) -> Result<(), String> {
+        self.client
+            .execute(
+                "INSERT INTO dc_sessions(sid,email) VALUES($1,$2)
+                 ON CONFLICT(sid) DO UPDATE SET email=EXCLUDED.email, created_at=now()",
+                &[&sid, &email],
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn session_email(&self, sid: &str) -> Option<String> {
+        self.client
+            .query_opt("SELECT email FROM dc_sessions WHERE sid=$1", &[&sid])
+            .await
+            .ok()
+            .flatten()
+            .map(|r| r.get(0))
+    }
+
+    pub async fn progress_get(&self, email: &str) -> Value {
+        match self
+            .client
+            .query_opt("SELECT data FROM dc_progress WHERE email=$1", &[&email])
+            .await
+        {
+            Ok(Some(r)) => r.get(0),
+            _ => serde_json::json!({"completed": [], "quiz_scores": {}}),
+        }
+    }
+
+    pub async fn progress_put(&self, email: &str, data: &Value) -> Result<(), String> {
+        self.client
+            .execute(
+                "INSERT INTO dc_progress(email,data) VALUES($1,$2)
+                 ON CONFLICT(email) DO UPDATE SET data=EXCLUDED.data, updated_at=now()",
+                &[&email, data],
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn progress_all(&self) -> Vec<(String, Value)> {
+        match self
+            .client
+            .query("SELECT email,data FROM dc_progress", &[])
+            .await
+        {
+            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1))).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn cert_put(
+        &self,
+        code: &str,
+        email: &str,
+        slug: &str,
+        issued: i64,
+    ) -> Result<(), String> {
+        self.client
+            .execute(
+                "INSERT INTO dc_certificates(code,email,course_slug,issued_at)
+                 VALUES($1,$2,$3,$4) ON CONFLICT(code) DO NOTHING",
+                &[&code, &email, &slug, &issued],
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn cert_get(&self, email: &str, slug: &str) -> Option<Value> {
+        self.client
+            .query_opt(
+                "SELECT code, issued_at FROM dc_certificates
+                 WHERE email=$1 AND course_slug=$2 ORDER BY issued_at DESC LIMIT 1",
+                &[&email, &slug],
+            )
+            .await
+            .ok()
+            .flatten()
+            .map(|r| {
+                serde_json::json!({
+                    "code": r.get::<_, String>(0),
+                    "user_email": email,
+                    "course_slug": slug,
+                    "issued_at": r.get::<_, i64>(1),
+                })
+            })
+    }
+}
