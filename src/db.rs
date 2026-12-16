@@ -116,6 +116,14 @@ impl Db {
                      course_slug TEXT NOT NULL REFERENCES dc_courses(slug) ON DELETE CASCADE,
                      assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                      PRIMARY KEY (email, course_slug)
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_course_override (
+                     slug TEXT PRIMARY KEY,
+                     title TEXT NOT NULL,
+                     sku TEXT NOT NULL DEFAULT '',
+                     lessons_json TEXT NOT NULL DEFAULT '[]',
+                     active BOOLEAN NOT NULL DEFAULT true,
+                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                  );"
             )
             .await
@@ -256,6 +264,32 @@ impl Db {
 
     pub async fn user_del(&self, email: &str) -> Result<(),String> {
         self.client.execute("DELETE FROM dc_users WHERE lower(email)=lower($1)", &[&email])
+            .await.map(|_|()).map_err(|e|e.to_string())
+    }
+
+    /// Semua override course (slug,title,sku,lessons_json,active).
+    pub async fn course_override_all(&self) -> Vec<(String,String,String,String,bool)> {
+        match self.client.query(
+            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override ORDER BY slug", &[]).await
+        {
+            Ok(rows) => rows.iter().map(|r| (r.get(0),r.get(1),r.get(2),r.get(3),r.get(4))).collect(),
+            Err(_) => vec![],
+        }
+    }
+    pub async fn course_override_get(&self, slug: &str) -> Option<(String,String,String,String,bool)> {
+        self.client.query_opt(
+            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override WHERE slug=$1", &[&slug]).await
+            .ok().flatten().map(|r| (r.get(0),r.get(1),r.get(2),r.get(3),r.get(4)))
+    }
+    pub async fn course_override_put(&self, slug: &str, title: &str, sku: &str, lessons_json: &str, active: bool) -> Result<(),String> {
+        self.client.execute(
+            "INSERT INTO dc_course_override(slug,title,sku,lessons_json,active) VALUES($1,$2,$3,$4,$5)
+             ON CONFLICT(slug) DO UPDATE SET title=EXCLUDED.title,sku=EXCLUDED.sku,
+             lessons_json=EXCLUDED.lessons_json,active=EXCLUDED.active,updated_at=now()",
+            &[&slug,&title,&sku,&lessons_json,&active]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn course_override_del(&self, slug: &str) -> Result<(),String> {
+        self.client.execute("DELETE FROM dc_course_override WHERE slug=$1", &[&slug])
             .await.map(|_|()).map_err(|e|e.to_string())
     }
 

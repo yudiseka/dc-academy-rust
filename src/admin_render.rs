@@ -33,7 +33,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
 <table style='width:100%;border-collapse:collapse;font-size:13px'><thead>\
 <tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Akses</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>\
-<p><a class=btn href='/admin/access'>Kelola Akses Course →</a> · <a href='/admin/courses'>Kelola Course →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
+<p><a class=btn href='/admin/access'>Kelola Akses Course →</a> · <a class=btn href='/admin/content'>Kelola Isi Course →</a> · <a href='/admin/courses'>Kelola Course →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
         rows = rows, note = note), email)
 }
 
@@ -128,4 +128,42 @@ pub fn access_page(email: &str, courses: &[Course], assigned: &[String], admin_e
 <p><button class=btn type=submit>Tambah akses</button></p>
 </form></div>"##, email=esc(email), rows=rows, opts=user_opts);
     shell_admin("Admin — Akses Course", &body, admin_email)
+}
+
+
+/// Daftar course untuk dikelola isinya (termasuk course buatan admin).
+pub fn content_list_page(courses: &[Course], overridden: &[String], admin_email: &str, msg: Option<&str>) -> String {
+    let note = msg.map(|m| format!("<p class=muted>{}</p>", esc(m))).unwrap_or_default();
+    let rows: String = courses.iter().map(|c| {
+        let src = if overridden.iter().any(|x| x == &c.slug) { "DB (admin)" } else { "courses.json" };
+        format!("<tr><td>{title}</td><td style='font-size:12px;color:#6c757d'>{slug}</td><td>{v} video</td><td>{src}</td><td>\
+<a class=btn href='/admin/content/edit?slug={slug}'>Edit isi</a> \
+<form style='display:inline' method=post action='/admin/content/delete'><input type=hidden name=slug value='{slug}'>\
+<button class=btn-outline-danger type=submit onclick=\"return confirm('Hapus course ini?')\">Hapus</button></form></td></tr>",
+            title=esc(&c.title), slug=esc(&c.slug), v=c.lessons.iter().map(|l|l.videos.len()).sum::<usize>(), src=src)
+    }).collect();
+    let body = format!(r##"<div class=sec><div class=sec-h><h2>Kelola Isi Course</h2><a class=btn href='/admin/content/edit'> + Course baru</a></div>{note}
+<p class=muted>Edit judul, materi, dan link video YouTube (ID video) per lesson. Perubahan disimpan di database dan langsung dipakai website.</p>
+<table style='width:100%;border-collapse:collapse;font-size:13px'>
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Slug</th><th>Video</th><th>Sumber</th><th>Aksi</th></tr></thead>
+<tbody>{rows}</tbody></table></div>"##, rows=rows, note=note);
+    shell_admin("Admin — Isi Course", &body, admin_email)
+}
+
+/// Form edit isi course. lessons_json = array Lesson (JSON) di textarea.
+pub fn content_edit_page(slug: &str, title: &str, sku: &str, lessons_json: &str, is_new: bool, admin_email: &str) -> String {
+    let example = r##"[{"id":"l1","title":"VIDEO 1","order":1,"kind":"Video","content_html":"","source_url":"","wp_id":0,"topics":0,"videos":[{"title":"VIDEO 1","youtube_id":"dQw4w9WgXcQ"}],"quiz":null}]"##;
+    let val = if lessons_json.trim().is_empty() { example } else { lessons_json };
+    let h = if is_new { "Course Baru" } else { "Edit Isi Course" };
+    let body = format!(r##"<div class=sec><div class=sec-h><h2>{h}</h2><a href='/admin/content'>← Daftar course</a></div>
+<form method=post action='/admin/content/save'>
+<p><label>Slug (url)<br><input name=slug value='{slug}' required style='width:100%;box-sizing:border-box'></label></p>
+<p><label>Judul course<br><input name=title value='{title}' required style='width:100%;box-sizing:border-box'></label></p>
+<p><label>SKU (opsional)<br><input name=sku value='{sku}' style='width:100%;box-sizing:border-box'></label></p>
+<p><label>Isi materi (JSON array)<br><textarea name=lessons_json rows=18 style='width:100%;box-sizing:border-box;font-family:monospace;font-size:12px'>{lessons}</textarea></label></p>
+<p class=muted>Setiap lesson bisa punya banyak video; website menampilkan 1 video per halaman. Ganti <b>youtube_id</b> dengan ID video YouTube (mis. dQw4w9WgXcQ).</p>
+<p><label><input type=checkbox name=active value=1 checked> Aktif</label></p>
+<p><button class=btn type=submit>Simpan Course</button></p>
+</form></div>"##, h=h, slug=esc(slug), title=esc(title), sku=esc(sku), lessons=esc(val));
+    shell_admin("Admin — Edit Isi", &body, admin_email)
 }

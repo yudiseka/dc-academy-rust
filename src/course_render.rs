@@ -235,6 +235,7 @@ pub fn lesson_page(
     email: &str,
     csrf: &str,
     is_admin: bool,
+    video_idx: Option<usize>,
 ) -> String {
     let done = progress.completed.iter().any(|c| c == &lesson.id);
     let total = course.lessons.len();
@@ -272,41 +273,47 @@ pub fn lesson_page(
         ),
         None => String::new(),
     };
-    let video = if lesson.videos.is_empty() {
-        String::new()
+    let nv = lesson.videos.len();
+    let cur = video_idx.unwrap_or(0).min(nv.saturating_sub(1));
+    let base = format!("/courses/{}/lessons/{}", esc(&course.slug), esc(&lesson.id));
+    let (video, video_nav) = if nv == 0 {
+        (String::new(), String::new())
     } else {
-        let ids: Vec<String> = lesson.videos.iter().map(|v| esc(&v.youtube_id)).collect();
-        let items = lesson.videos.iter().enumerate().map(|(i, v)| format!(
-            "<div class=vid><h3>{}</h3><div class=frame><div id='ytp{}' class='ytbox'></div></div></div>",
-            esc(&v.title), i
-        )).collect::<String>();
-        let list = ids.iter().map(|id| format!("'{}'", id)).collect::<Vec<_>>().join(",");
+        let v = &lesson.videos[cur];
+        let ids = format!("'{}'", esc(&v.youtube_id));
         let tracked = !email.eq_ignore_ascii_case("guest") && !csrf.is_empty();
         let flag = if tracked { "true" } else { "false" };
         let js = r#"<script>
-var DCV={list:[__LIST__],players:[],last:{},track:__TRACK__,csrf:'__CSRF__',email:'__EMAIL__'};
+var DCV={list:[__LIST__],p:null,last:0,track:__TRACK__,csrf:'__CSRF__',email:'__EMAIL__'};
 function onYouTubeIframeAPIReady(){
-  for(var i=0;i<DCV.list.length;i++){
-    (function(idx){
-      var id=DCV.list[idx];DCV.last[id]=0;
-      var p=new YT.Player('ytp'+idx,{videoId:id,playerVars:{modestbranding:1,rel:0}});
-      DCV.players.push(p);
-      setInterval(function(){
-        if(!DCV.track||!p||!p.getCurrentTime)return;
-        var c=Math.floor(p.getCurrentTime());
-        if(c>DCV.last[id]&&c-DCV.last[id]<=10){var d=c-DCV.last[id];DCV.last[id]=c;
-          fetch('/watch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-            body:new URLSearchParams({email:DCV.email,video_id:id,csrf:DCV.csrf,seconds:d})});}
-        else DCV.last[id]=c;
-      },5000);
-    })(i);
-  }
+  DCV.p=new YT.Player('ytp',{videoId:DCV.list[0],playerVars:{modestbranding:1,rel:0}});
+  setInterval(function(){
+    if(!DCV.track||!DCV.p||!DCV.p.getCurrentTime)return;
+    var c=Math.floor(DCV.p.getCurrentTime());
+    if(c>DCV.last&&c-DCV.last<=10){var d=c-DCV.last;DCV.last=c;
+      fetch('/watch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({email:DCV.email,video_id:DCV.list[0],csrf:DCV.csrf,seconds:d})});}
+    else DCV.last=c;
+  },5000);
 }
 </script>
 <script src='https://www.youtube.com/iframe_api' async></script>"#;
-        let script = js.replace("__LIST__", &list).replace("__TRACK__", flag)
+        let script = js.replace("__LIST__", &ids).replace("__TRACK__", flag)
             .replace("__CSRF__", &esc(csrf)).replace("__EMAIL__", &esc(email));
-        format!("<h2>Video Materi ({})</h2>{}{}", lesson.videos.len(), items, script)
+        let vnav = format!(
+            "<div class=nav>{}<span>Video {} dari {}</span>{}</div>",
+            if cur > 0 { format!("<a href='{base}/videos/{}'>← Video sebelumnya</a>", cur-1) } else { String::new() },
+            cur+1, nv,
+            if cur+1 < nv {
+                format!("<a href='{base}/videos/{}'>Video berikutnya →</a>", cur+1)
+            } else if let Some(nl) = next {
+                format!("<a href='/courses/{}/lessons/{}'>Materi berikutnya →</a>", esc(&course.slug), esc(&nl.id))
+            } else { String::new() },
+        );
+        (
+            format!("<h2>Video Materi</h2><h3>{}</h3><div class=vid><div class=frame><div id='ytp' class='ytbox'></div></div></div>{}", esc(&v.title), script),
+            vnav,
+        )
     };
     render_shell(
         &lesson.title,
@@ -316,11 +323,11 @@ function onYouTubeIframeAPIReady(){
 <p class=muted>Progres {pct}% · {order}/{total} materi</p>\
 <div class=bar><span style='width:{pct}%'></span></div>\
 <div class=lesson-body>{content}</div>\
-{video}{quiz}{nav}{action}",
+{video}{video_nav}{quiz}{nav}{action}",
             slug=esc(&course.slug), course=esc(&course.title), title=esc(&lesson.title),
             pct=pct, order=lesson.order, total=total,
             content=lesson.content_html,
-            video=video, quiz=quiz, nav=nav, action=action
+            video=video, video_nav=video_nav, quiz=quiz, nav=nav, action=action
         ),
         Some(email), is_admin,
     )
@@ -373,7 +380,7 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
     };
     render_shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
-<div style='margin-bottom:14px'><a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
+<div style='margin-bottom:14px'><a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/content'>Kelola Isi Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
 <div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\
