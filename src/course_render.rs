@@ -171,8 +171,28 @@ pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str
             } else {
                 String::new()
             };
+            let videos: String = if l.videos.is_empty() {
+                "<li class=muted style='font-size:12px'>Tidak ada video</li>".to_string()
+            } else {
+                l.videos
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, v)| {
+                        format!(
+                            "<li style='font-size:12px'><a href='/courses/{slug}/lessons/{id}/videos/{vi}'>▶ {title}</a> <small class=muted>video {n} dari {tot}</small></li>",
+                            slug = esc(&course.slug),
+                            id = esc(&l.id),
+                            vi = vi,
+                            title = esc(&v.title),
+                            n = vi + 1,
+                            tot = l.videos.len(),
+                        )
+                    })
+                    .collect()
+            };
             format!(
-                "<li>{mark} <a href='/courses/{slug}/lessons/{id}'>{title}</a> <small class=muted>[{kind}]</small> {action}</li>",
+                "<li style='margin-bottom:10px'>{mark} <a href='/courses/{slug}/lessons/{id}'><b>{title}</b></a> <small class=muted>[{kind} · {nv} video]</small> {action}\
+<ul style='margin:4px 0 0 20px;padding-left:14px;border-left:2px solid #e3e9ef'>{videos}</ul></li>",
                 slug = esc(&course.slug),
                 id = esc(&l.id),
                 title = esc(&l.title),
@@ -181,6 +201,8 @@ pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str
                     crate::course::LessonKind::Video => "video",
                     crate::course::LessonKind::Quiz => "kuis",
                 },
+                nv = l.videos.len(),
+                videos = videos,
                 action = action
             )
         })
