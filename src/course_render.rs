@@ -41,7 +41,7 @@ a{color:#2d3436;text-decoration:none}a:hover{color:#b8860b}
 .navi{display:flex;justify-content:space-between;margin:16px 0;font-size:14px}
 .crumb{color:#6c757d;font-size:13px;margin-bottom:8px}
 .lesson-body{background:#fff;border:1px solid #eef0f2;border-radius:14px;padding:16px;line-height:1.75}
-.vid{margin:16px 0}.vid h3{font-size:15px;margin:0 0 6px}.frame{position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:10px}.frame iframe{position:absolute;inset:0;width:100%;height:100%}
+.vid{margin:16px 0}.vid h3{font-size:15px;margin:0 0 6px}.frame{position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:10px}.frame iframe,.frame .ytbox{position:absolute;inset:0;width:100%;height:100%}
 button,.btn{background:#ffd86b;color:#1a1a2e;border:0;border-radius:10px;padding:9px 15px;font-size:14px;font-weight:700;cursor:pointer;display:inline-block}
 input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
 .done{color:#2ecc71;font-weight:800}.muted{color:#6c757d}
@@ -260,33 +260,35 @@ pub fn lesson_page(
     } else {
         let ids: Vec<String> = lesson.videos.iter().map(|v| esc(&v.youtube_id)).collect();
         let items = lesson.videos.iter().enumerate().map(|(i, v)| format!(
-            "<div class=vid><h3>{}</h3><div class=frame><div id='ytp{}'></div></div></div>",
+            "<div class=vid><h3>{}</h3><div class=frame><div id='ytp{}' class='ytbox'></div></div></div>",
             esc(&v.title), i
         )).collect::<String>();
+        let list = ids.iter().map(|id| format!("'{}'", id)).collect::<Vec<_>>().join(",");
         let tracked = !email.eq_ignore_ascii_case("guest") && !csrf.is_empty();
-        let script = if tracked {
-            let list = ids.iter().map(|id| format!("'{}'", id)).collect::<Vec<_>>().join(",");
-            let js = r#"<script src='https://www.youtube.com/iframe_api'></script>
-<script>
-var DCV={list:[__LIST__],i:0,last:{},id:null,csrf:'__CSRF__',email:'__EMAIL__'};
-function onYouTubeIframeAPIReady(){DCV.next();}
-DCV.next=function(){
-  if(this.i>=this.list.length)return;
-  if(this.player)this.player.destroy();
-  var id=this.list[this.i];this.id=id;this.last[id]=0;var self=this;
-  this.player=new YT.Player('ytp'+this.i,{videoId:id,playerVars:{modestbranding:1,rel:0},events:{onStateChange:function(e){if(e.data===0){self.i++;self.next();}}}});
-  setInterval(function(){
-    if(!self.player||!self.player.getCurrentTime)return;
-    var c=Math.floor(self.player.getCurrentTime());
-    if(c>self.last[id]&&c-self.last[id]<=10){var d=c-self.last[id];self.last[id]=c;
-      fetch('/watch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:new URLSearchParams({email:self.email,video_id:self.id,csrf:self.csrf,seconds:d})});}
-    else self.last[id]=c;
-  },5000);
-};
-</script>"#;
-            js.replace("__LIST__", &list).replace("__CSRF__", &esc(csrf)).replace("__EMAIL__", &esc(email))
-        } else { String::new() };
+        let flag = if tracked { "true" } else { "false" };
+        let js = r#"<script>
+var DCV={list:[__LIST__],players:[],last:{},track:__TRACK__,csrf:'__CSRF__',email:'__EMAIL__'};
+function onYouTubeIframeAPIReady(){
+  for(var i=0;i<DCV.list.length;i++){
+    (function(idx){
+      var id=DCV.list[idx];DCV.last[id]=0;
+      var p=new YT.Player('ytp'+idx,{videoId:id,playerVars:{modestbranding:1,rel:0}});
+      DCV.players.push(p);
+      setInterval(function(){
+        if(!DCV.track||!p||!p.getCurrentTime)return;
+        var c=Math.floor(p.getCurrentTime());
+        if(c>DCV.last[id]&&c-DCV.last[id]<=10){var d=c-DCV.last[id];DCV.last[id]=c;
+          fetch('/watch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+            body:new URLSearchParams({email:DCV.email,video_id:id,csrf:DCV.csrf,seconds:d})});}
+        else DCV.last[id]=c;
+      },5000);
+    })(i);
+  }
+}
+</script>
+<script src='https://www.youtube.com/iframe_api' async></script>"#;
+        let script = js.replace("__LIST__", &list).replace("__TRACK__", flag)
+            .replace("__CSRF__", &esc(csrf)).replace("__EMAIL__", &esc(email));
         format!("<h2>Video Materi ({})</h2>{}{}", lesson.videos.len(), items, script)
     };
     shell(
