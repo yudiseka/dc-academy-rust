@@ -69,7 +69,7 @@ def main():
     a = ap.parse_args()
 
     courses = load_glob("courses.json")
-    lessons = load_glob("lessons*.json")
+    lessons = load_glob("lessons_full_*.json") or load_glob("lessons*.json")
     topics = load_glob("topics_full_*.json")
 
     slug2course = {c["slug"]: c for c in courses}
@@ -105,10 +105,20 @@ def main():
                 continue
             lslug = ml.group(1)
             videos = []
+            seen_ids = set()
+            # 1) video yang ditanam langsung di content lesson
+            lraw = (l.get("content", {}) or {}).get("rendered", "") or ""
+            for yid in dict.fromkeys(YT.findall(lraw)):
+                videos.append({"title": (l.get("title", {}) or {}).get("rendered", "").strip() or lslug, "youtube_id": yid})
+                seen_ids.add(yid)
+            # 2) video dari topik di bawah lesson
             tlist = sorted(topics_by_lesson.get(lslug, []), key=lambda x: ordkey(x[0]))
             for t, ids in tlist:
                 title = (t.get("title", {}) or {}).get("rendered", "").strip() or f"Video {len(videos)+1}"
                 for yid in ids:
+                    if yid in seen_ids:
+                        continue
+                    seen_ids.add(yid)
                     videos.append({"title": title, "youtube_id": yid})
             course_lessons.append(
                 {
