@@ -301,7 +301,7 @@ pub fn lesson_page(
                 "<p class=muted>Login untuk mengerjakan kuis.</p>".to_string()
             } else {
                 format!(
-                    "<form method=post action='/quiz/{slug}'>\
+                    "<form method=post action='/courses/{slug}/quiz'>\
 <input type=hidden name=email value='{email}'>\
 <input type=hidden name=lesson_id value='{lid}'>\
 <input type=hidden name=csrf value='{csrf}'>\
