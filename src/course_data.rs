@@ -69,6 +69,8 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
         content_html: String,
         #[serde(default)]
         source_url: String,
+        #[serde(default)]
+        videos: Vec<crate::course::Video>,
     }
 
     let parsed: RawRoot = match serde_json::from_str(&raw) {
@@ -123,6 +125,7 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
                 quiz: l.quiz,
                 content_html: l.content_html,
                 source_url: l.source_url,
+                videos: l.videos,
             });
         }
         lessons.sort_by_key(|l| l.order);

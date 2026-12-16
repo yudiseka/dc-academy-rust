@@ -198,13 +198,15 @@ pub fn lesson_page(
         ),
         None => String::new(),
     };
-    let video = if lesson.topics > 0 && !lesson.source_url.is_empty() {
-        format!("<p><a class=btn href='{}' target=_blank rel=noopener>Buka {} video di LearnDash ↗</a></p>",
-            esc(&lesson.source_url), lesson.topics)
-    } else if !lesson.source_url.is_empty() {
-        format!("<p><a href='{}' target=_blank rel=noopener>Buka materi asli di LearnDash ↗</a></p>",
-            esc(&lesson.source_url))
-    } else { String::new() };
+    let video = if lesson.videos.is_empty() {
+        String::new()
+    } else {
+        let items = lesson.videos.iter().map(|v| format!(
+            "<div class=vid><h3>{}</h3><div class=frame><iframe src='https://www.youtube-nocookie.com/embed/{}' title='{}' frameborder=0 allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture' allowfullscreen loading=lazy></iframe></div></div>",
+            esc(&v.title), esc(&v.youtube_id), esc(&v.title)
+        )).collect::<String>();
+        format!("<h2>Video Materi ({})</h2>{}", lesson.videos.len(), items)
+    };
     shell(
         &lesson.title,
         &format!(

@@ -55,6 +55,15 @@ pub struct Lesson {
     /// Link ke lesson asli di LearnDash untuk video/topic (tidak di-embed).
     #[serde(default)]
     pub source_url: String,
+    /// Video asli (YouTube ID + judul topic) dari LearnDash. Di-embed langsung.
+    #[serde(default)]
+    pub videos: Vec<crate::course::Video>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Video {
+    pub title: String,
+    pub youtube_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
