@@ -435,9 +435,53 @@ async fn admin_dashboard(
     if q.get("token").map(|t| *t == expected).unwrap_or(false) {
         let rows = s.db.progress_all().await;
         let email = "admin".to_string();
-        Html(admin_page(&email, &rows, &s.catalog.courses)).into_response()
+        let watch = s.db.watch_all().await;
+        Html(admin_page(&email, &rows, &s.catalog.courses, &watch)).into_response()
     } else {
         Html(login_page(Some("/admin"), Some("Token admin tidak valid."))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+struct WatchForm {
+    email: String,
+    video_id: String,
+    csrf: String,
+    seconds: i32,
+}
+
+/// Minggu ISO (Senin) dalam UTC, format YYYY-MM-DD.
+fn iso_week() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let days = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86400;
+    let weekday = ((days + 3) % 7) as i64; // 0 = Senin
+    let monday = (days as i64 - weekday) as u64;
+    // konversi hari → tanggal sipil (Howard Hinnant)
+    let z = monday as i64 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    format!("{:04}-{:02}-{:02}", y + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+async fn watch(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<WatchForm>) -> impl IntoResponse {
+    let Some(session_email) = s.auth.email_of(&headers).await else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if !session_email.eq_ignore_ascii_case(&f.email) || !s.auth.csrf_ok(&headers, &f.csrf).await {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if f.video_id.is_empty() || f.video_id.len() > 32 || !f.video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match s.db.watch_add(&session_email, &f.video_id, &iso_week(), f.seconds).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -489,6 +533,7 @@ async fn main() {
         .route("/login", get(login_get).post(login))
         .route("/progress", get(progress_json))
         .route("/admin", get(admin_dashboard))
+        .route("/watch", post(watch))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
         .with_state(state);
     let port: u16 = std::env::var("PORT")

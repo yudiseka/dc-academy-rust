@@ -258,11 +258,36 @@ pub fn lesson_page(
     let video = if lesson.videos.is_empty() {
         String::new()
     } else {
-        let items = lesson.videos.iter().map(|v| format!(
-            "<div class=vid><h3>{}</h3><div class=frame><iframe src='https://www.youtube-nocookie.com/embed/{}' title='{}' frameborder=0 allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture' allowfullscreen loading=lazy></iframe></div></div>",
-            esc(&v.title), esc(&v.youtube_id), esc(&v.title)
+        let ids: Vec<String> = lesson.videos.iter().map(|v| esc(&v.youtube_id)).collect();
+        let items = lesson.videos.iter().enumerate().map(|(i, v)| format!(
+            "<div class=vid><h3>{}</h3><div class=frame><div id='ytp{}'></div></div></div>",
+            esc(&v.title), i
         )).collect::<String>();
-        format!("<h2>Video Materi ({})</h2>{}", lesson.videos.len(), items)
+        let tracked = !email.eq_ignore_ascii_case("guest") && !csrf.is_empty();
+        let script = if tracked {
+            let list = ids.iter().map(|id| format!("'{}'", id)).collect::<Vec<_>>().join(",");
+            let js = r#"<script src='https://www.youtube.com/iframe_api'></script>
+<script>
+var DCV={list:[__LIST__],i:0,last:{},id:null,csrf:'__CSRF__',email:'__EMAIL__'};
+function onYouTubeIframeAPIReady(){DCV.next();}
+DCV.next=function(){
+  if(this.i>=this.list.length)return;
+  if(this.player)this.player.destroy();
+  var id=this.list[this.i];this.id=id;this.last[id]=0;var self=this;
+  this.player=new YT.Player('ytp'+this.i,{videoId:id,playerVars:{modestbranding:1,rel:0},events:{onStateChange:function(e){if(e.data===0){self.i++;self.next();}}}});
+  setInterval(function(){
+    if(!self.player||!self.player.getCurrentTime)return;
+    var c=Math.floor(self.player.getCurrentTime());
+    if(c>self.last[id]&&c-self.last[id]<=10){var d=c-self.last[id];self.last[id]=c;
+      fetch('/watch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({email:self.email,video_id:self.id,csrf:self.csrf,seconds:d})});}
+    else self.last[id]=c;
+  },5000);
+};
+</script>"#;
+            js.replace("__LIST__", &list).replace("__CSRF__", &esc(csrf)).replace("__EMAIL__", &esc(email))
+        } else { String::new() };
+        format!("<h2>Video Materi ({})</h2>{}{}", lesson.videos.len(), items, script)
     };
     shell(
         &lesson.title,
@@ -299,7 +324,7 @@ pub fn certificate_page(cert: &Certificate, course_title: &str) -> String {
     )
 }
 
-pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[Course]) -> String {
+pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[Course], watch: &[(String, String, i64)]) -> String {
     let total_lessons: usize = courses.iter().map(|c| c.total()).sum();
     let done_all: usize = rows.iter().map(|(_, v)| {
         serde_json::from_value::<crate::course::Progress>(v.clone())
@@ -315,12 +340,23 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
         format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(email), cells, p.completed.len())
     }).collect();
     let heads: String = courses.iter().map(|c| format!("<th>{}</th>", esc(&c.title))).collect();
+    let watch_rows: String = watch.iter().map(|(e, w, sec)| {
+        let h = sec / 3600; let m = (sec % 3600) / 60;
+        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
+            esc(e), esc(w), sec, h*60+m, sec%60)
+    }).collect();
+    let watch_table = if watch.is_empty() {
+        "<p class=muted>Belum ada durasi tonton tercatat.</p>".to_string()
+    } else {
+        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Detik</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
+    };
     shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
 <div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\
 <div class=sec><table style='width:100%;border-collapse:collapse;font-size:13px'>\
-<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead><tbody>{table}</tbody></table></div>",
-        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table))
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead><tbody>{table}</tbody></table></div>\
+<div class=sec><div class=sec-h><h2>Durasi Tonton Video per Minggu</h2><span class=see>Week = Senin UTC</span></div>{watch_table}</div>",
+        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table, watch_table=watch_table))
 }

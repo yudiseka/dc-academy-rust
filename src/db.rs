@@ -87,7 +87,16 @@ impl Db {
                  CREATE TABLE IF NOT EXISTS dc_allowed_email (
                      email TEXT PRIMARY KEY,
                      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );",
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_watch (
+                     email TEXT NOT NULL,
+                     video_id TEXT NOT NULL,
+                     week TEXT NOT NULL,
+                     seconds INTEGER NOT NULL DEFAULT 0,
+                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                     PRIMARY KEY (email, video_id, week)
+                 );
+                 CREATE INDEX IF NOT EXISTS dc_watch_week_idx ON dc_watch(week);"
             )
             .await
             .map_err(|e| format!("DB init: {e}"))
@@ -156,6 +165,33 @@ impl Db {
             .await
         {
             Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1))).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    /// Tambah durasi tonton (detik) untuk video/minggu tertentu. `delta` dibatasi 0..60
+    /// agar tidak ada lonjakan karena tab background / manipulasi client.
+    pub async fn watch_add(&self, email: &str, video_id: &str, week: &str, delta: i32) -> Result<(), String> {
+        let d = delta.clamp(0, 60);
+        self.client
+            .execute(
+                "INSERT INTO dc_watch(email,video_id,week,seconds) VALUES($1,$2,$3,$4)
+                 ON CONFLICT(email,video_id,week) DO UPDATE SET seconds=LEAST(dc_watch.seconds+$4,604800), updated_at=now()",
+                &[&email, &video_id, &week, &d],
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Agregat detik tonton per email per minggu ISO.
+    pub async fn watch_all(&self) -> Vec<(String, String, i64)> {
+        match self
+            .client
+            .query("SELECT email,week,SUM(seconds)::bigint FROM dc_watch GROUP BY email,week ORDER BY week DESC,email", &[])
+            .await
+        {
+            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect(),
             Err(_) => vec![],
         }
     }
