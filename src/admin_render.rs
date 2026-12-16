@@ -37,7 +37,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
 <table style='width:100%;border-collapse:collapse;font-size:13px'><thead>\
 <tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Akses</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>\
-<p><a class=btn href='/admin/access'>Kelola Akses Course →</a> · <a class=btn href='/admin/content'>Kelola Isi Course →</a> · <a href='/admin/courses'>Kelola Course →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
+<p><a class=btn href='/admin/access'>Kelola Akses Course →</a> · <a class=btn href='/admin/content'>Kelola Isi Course →</a> · <a href='/admin/courses'>Kelola Course →</a> · <a href='/admin/durasi'>Durasi Tonton →</a> · <a href='/admin/quiz-scores'>Skor Quiz →</a></p>",
         rows = rows, note = note), email)
 }
 
@@ -211,4 +211,23 @@ pub fn content_edit_page(slug: &str, title: &str, sku: &str, lessons_json: &str,
 <p><button class=btn type=submit>Simpan Course</button></p>
 </form></div>"##, h=h, slug=esc(slug), title=esc(title), sku=esc(sku), lessons=esc_textarea(&val));
     shell_admin("Admin — Edit Isi", &body, admin_email)
+}
+
+/// Skor quiz semua user ( hasil import WP + kuis yang dikerjakan di Rust ).
+/// Setiap entri: (email, slug course, lesson_id, skor, judul quiz, judul course).
+pub fn quiz_scores_page(rows: &[(String,String,String,u8,String,String)], email: &str) -> String {
+    let body_rows: String = rows.iter().map(|(em, slug, lid, score, qtitle, ctitle)| {
+        format!("<tr><td>{em}</td><td>{ctitle}</td><td>{qtitle}</td><td style='text-align:right'>{score}%</td><td><a href='/courses/{slug}/lessons/{lid}'>lihat</a></td></tr>",
+            em=esc(em), ctitle=esc(ctitle), qtitle=esc(qtitle), score=score,
+            slug=esc(slug), lid=esc(lid))
+    }).collect();
+    let empty = if rows.is_empty() { "<p class=muted>Belum ada skor quiz.</p>" } else { "" };
+    shell_admin("Admin — Skor Quiz", &format!(
+        "<div class=sec><div class=sec-h><h2>Skor Quiz Semua User</h2><a href='/admin/users'>← User</a></div>\
+<p class=muted>Total {} entri skor. Diurutkan berdasarkan email.</p>{empty}\
+<table style='width:100%;border-collapse:collapse;font-size:13px'>\
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Course</th><th>Quiz</th><th style='text-align:right'>Skor</th><th>Aksi</th></tr></thead>\
+<tbody>{body_rows}</tbody></table></div>\
+<p><a class=btn href='/admin/access'>Kelola Akses →</a> · <a class=btn href='/admin/content'>Kelola Isi →</a> · <a class=btn href='/admin/durasi'>Durasi Tonton →</a></p>",
+        rows.len(), empty=empty, body_rows=body_rows), email)
 }

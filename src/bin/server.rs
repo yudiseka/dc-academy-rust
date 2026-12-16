@@ -607,6 +607,35 @@ async fn require_admin(s: &AppState, headers: &HeaderMap) -> bool {
     s.auth.is_admin(headers).await
 }
 
+/// Semua skor quiz dari semua user (import WP + hasil kuis Rust).
+async fn admin_quiz_scores(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let cat = s.catalog.read().await;
+    // index lesson_id -> (slug course, judul course, judul quiz)
+    let mut idx: std::collections::HashMap<String,(String,String,String)> = std::collections::HashMap::new();
+    for c in &cat.courses {
+        for l in &c.lessons {
+            if l.quiz.is_some() {
+                idx.insert(l.id.clone(), (c.slug.clone(), c.title.clone(), l.title.clone()));
+            }
+        }
+    }
+    let mut rows: Vec<(String,String,String,u8,String,String)> = Vec::new();
+    for (em, data) in s.db.progress_all().await {
+        if let Some(obj) = data.get("quiz_scores").and_then(|v| v.as_object()) {
+            for (lid, val) in obj {
+                if let Some(score) = val.as_u64() {
+                    let (slug, ctitle, qtitle) = idx.get(lid).cloned()
+                        .unwrap_or_else(|| (String::new(), "(course tidak ditemukan)".into(), lid.clone()));
+                    rows.push((em.clone(), slug, lid.clone(), score as u8, qtitle, ctitle));
+                }
+            }
+        }
+    }
+    rows.sort_by(|a,b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+    Html(dc_academy_rust::admin_render::quiz_scores_page(&rows, &session_email(&s,&headers).await)).into_response()
+}
+
 async fn admin_dashboard(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
     let rows = s.db.progress_all().await;
@@ -953,6 +982,7 @@ async fn main() {
         .route("/progress", get(progress_json))
         .route("/admin", get(admin_dashboard))
         .route("/admin/users", get(admin_users))
+        .route("/admin/quiz-scores", get(admin_quiz_scores))
         .route("/admin/user/new", get(admin_user_new))
         .route("/admin/user/edit", get(admin_user_edit))
         .route("/admin/user/save", post(admin_user_save))
