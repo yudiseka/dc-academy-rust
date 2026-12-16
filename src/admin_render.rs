@@ -77,14 +77,18 @@ pub fn courses_page(courses: &[(String, String, String, bool)], assigns: &[(Stri
         rows = rows, note = note), email)
 }
 
-pub fn course_edit(slug: &str, title: &str, active: bool) -> String {
+pub fn course_edit(slug: &str, title: &str, active: bool, email: &str) -> String {
     let chk = if active { "checked" } else { "" };
     let inner = format!(
         "<p><label>Slug<br><input name=slug value='{slug}' required style='width:100%;box-sizing:border-box'></label></p>\
 <p><label>Judul<br><input name=title value='{title}' required style='width:100%;box-sizing:border-box'></label></p>\
 <p><label><input type=checkbox name=active value=1 {chk}> Aktif</label></p>",
         slug = esc(slug), title = esc(title), chk = chk);
-    form("Edit Course", &inner, "/admin/courses")
+    let body = format!(
+        "<h1>Edit Course</h1><div class=card><form method=post action='/admin/course/save'>{inner}\
+<p><button type=submit>Simpan</button> <a href='/admin/courses'>Batal</a></p></form></div>",
+        inner = inner);
+    shell_admin("Admin — Edit Course", &body, email)
 }
 
 pub fn assign_page(slug: &str, users: &[serde_json::Value], assigned: &[String]) -> String {

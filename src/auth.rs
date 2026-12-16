@@ -32,6 +32,8 @@ impl AuthState {
     pub async fn can_access(&self, _course: &Course, email: Option<&str>, _token: Option<&str>) -> bool {
         let Some(e) = email else { return false };
         match self.db.user_get(e).await {
+            // Admin boleh melihat/menguji semua course (termasuk yang baru dibuat).
+            Some((_, role, true)) if role.eq_ignore_ascii_case("admin") => true,
             Some((_, _, true)) => self.db.assigned(e, &_course.slug).await,
             _ => false,
         }

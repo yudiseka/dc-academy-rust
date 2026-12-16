@@ -639,15 +639,21 @@ async fn admin_course_edit(State(s): State<AppState>, headers: HeaderMap, Query(
     let slug = q.get("slug").cloned().unwrap_or_default();
     let meta = s.db.course_meta_all().await.into_iter().find(|c|c.0==slug)
         .unwrap_or_else(|| (slug.clone(), slug.clone(), String::new(), true));
-    Html(dc_academy_rust::admin_render::course_edit(&meta.0, &meta.1, meta.3)).into_response()
+    Html(dc_academy_rust::admin_render::course_edit(&meta.0, &meta.1, meta.3, &session_email(&s, &headers).await)).into_response()
 }
 async fn admin_course_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
     let slug = f.get("slug").cloned().unwrap_or_default();
     let title = f.get("title").cloned().unwrap_or_default();
     let active = f.get("active").is_some();
+    let _ = s.db.course_untombstone(&slug).await;
     match s.db.course_meta_put(&slug, &title, active).await {
-        Ok(_) => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/admin/courses".to_string())]).into_response(),
+        Ok(_) => {
+            if let Some(c) = s.catalog.write().await.courses.iter_mut().find(|c| c.slug == slug) {
+                c.title = title.clone();
+            }
+            redirect_to("/admin/courses?msg=Course%20disimpan")
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Html(e)).into_response(),
     }
 }
