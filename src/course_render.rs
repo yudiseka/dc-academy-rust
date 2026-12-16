@@ -4,17 +4,72 @@ use crate::course::{Certificate, Course, Lesson, Progress};
 use crate::render::esc;
 
 fn shell(title: &str, body: &str) -> String {
+    let css = r#"
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f7f8fa;color:#2d3436}
+a{color:#2d3436;text-decoration:none}a:hover{color:#b8860b}
+.app{display:grid;grid-template-columns:236px 1fr 264px;min-height:100vh;gap:20px;max-width:1500px;margin:0 auto;padding:18px}
+.side{background:#fff;border-radius:16px;padding:18px 14px;box-shadow:0 6px 20px rgba(20,30,50,.05);display:flex;flex-direction:column}
+.logo{font-weight:800;font-size:19px;letter-spacing:.4px;display:flex;align-items:center;gap:8px;margin:4px 6px 22px}
+.logo i{font-style:normal;font-size:22px}
+.menu{display:flex;flex-direction:column;gap:4px}
+.menu a{padding:11px 14px;border-radius:11px;color:#6c757d;font-weight:600;display:flex;gap:10px;align-items:center}
+.menu a.active{background:#ffd86b;color:#1a1a2e}
+.menu a .ic{width:20px;text-align:center}
+.badge{margin-left:auto;background:#e74c3c;color:#fff;border-radius:20px;padding:1px 7px;font-size:11px}
+.help{margin-top:auto;background:#1a1a2e;color:#fff;border-radius:14px;padding:16px;font-size:13px}
+.help h4{margin:0 0 6px;font-size:15px}.help p{color:#c7cad1;margin:0 0 12px}
+.help a{display:inline-block;background:#ffd86b;color:#1a1a2e;padding:8px 12px;border-radius:9px;font-weight:700;font-size:12px}
+.main{min-width:0}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.top h1{font-size:26px;margin:0}.top p{margin:2px 0 0;color:#6c757d;font-size:14px}
+.search{margin-left:auto;background:#fff;border-radius:11px;padding:10px 14px;box-shadow:0 6px 20px rgba(20,30,50,.05);min-width:210px}
+.search input{border:0;outline:0;width:100%;font-size:14px}
+.bell{background:#fff;border-radius:50%;width:42px;height:42px;display:grid;place-items:center;box-shadow:0 6px 20px rgba(20,30,50,.05)}
+.sec{background:#fff;border-radius:16px;padding:18px;box-shadow:0 6px 20px rgba(20,30,50,.05);margin-bottom:18px}
+.sec-h{display:flex;align-items:center;gap:8px;margin-bottom:14px}.sec-h h2{font-size:18px;margin:0}.sec-h .see{margin-left:auto;color:#b8860b;font-size:13px;font-weight:700}
+.tabs{display:flex;gap:8px;margin-bottom:14px}.tabs span{padding:6px 13px;border-radius:20px;font-size:12px;font-weight:700;color:#6c757d;background:#f1f2f4}.tabs span.on{background:#ffd86b;color:#1a1a2e}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{border:1px solid #eef0f2;border-radius:14px;padding:15px;background:#fff}
+.card .ic{font-size:24px}.card h3{font-size:15px;margin:8px 0 3px}.card .sub{font-size:12px;color:#6c757d}
+.stats{display:flex;gap:12px;font-size:12px;color:#6c757d;margin:10px 0}
+.pbar{height:7px;background:#eef0f2;border-radius:9px;overflow:hidden}.pbar span{display:block;height:100%;background:#2ecc71;border-radius:9px}
+.pct{font-size:11px;color:#6c757d;margin-top:5px;display:block}
+.right{display:flex;flex-direction:column;gap:18px}
+.prof{text-align:center}.prof img{width:58px;height:58px;border-radius:50%;object-fit:cover;background:#ffd86b}.prof h3{font-size:15px;margin:8px 0 2px}.prof p{font-size:12px;color:#6c757d;margin:0}
+.cal{font-size:12px}.cal h4{margin:0 0 8px}.cal table{width:100%;border-collapse:collapse;text-align:center}.cal td{padding:5px}.cal td.today{background:#ffd86b;border-radius:50%;font-weight:800}
+.sched{font-size:12px}.sched div{padding:7px 0;border-bottom:1px solid #f1f2f4}.sched b{color:#b8860b}
+.navi{display:flex;justify-content:space-between;margin:16px 0;font-size:14px}
+.crumb{color:#6c757d;font-size:13px;margin-bottom:8px}
+.lesson-body{background:#fff;border:1px solid #eef0f2;border-radius:14px;padding:16px;line-height:1.75}
+.vid{margin:16px 0}.vid h3{font-size:15px;margin:0 0 6px}.frame{position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:10px}.frame iframe{position:absolute;inset:0;width:100%;height:100%}
+button,.btn{background:#ffd86b;color:#1a1a2e;border:0;border-radius:10px;padding:9px 15px;font-size:14px;font-weight:700;cursor:pointer;display:inline-block}
+input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
+.done{color:#2ecc71;font-weight:800}.muted{color:#6c757d}
+.navy{background:#1a1a2e;color:#fff;border-radius:14px;padding:15px}.yellow{background:#ffd86b;color:#1a1a2e;border-radius:14px;padding:15px}
+@media(max-width:1050px){.app{grid-template-columns:1fr}.side,.right{display:none}}
+"#;
+    let menu = r#"<div class=side>
+<div class=logo><i>✏️</i> DC ACADEMY</div>
+<nav class=menu>
+<a class=active href="/"><span class=ic>▦</span> Dashboard</a>
+<a href="/courses"><span class=ic>▤</span> My Courses</a>
+<a href="/progress"><span class=ic>✓</span> Progres <span class=badge>2</span></a>
+<a href="/progress"><span class=ic>⚙</span> Admin</a>
+<a href="/login"><span class=ic>↪</span> Login</a>
+</nav>
+<div class=help><h4>Pusat Bantuan</h4><p>Ada masalah? Hubungi tim DConsulting.</p><a href="https://wa.me/6282229993586">Hubungi kami</a></div>
+</div>"#;
+    let greet = "Halo Peserta 👋";
+    let right = r#"<div class=right>
+<div class="sec prof"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='58' height='58'%3E%3Crect width='58' height='58' fill='%23ffd86b'/%3E%3Ctext x='29' y='40' font-size='30' text-anchor='middle' fill='%231a1a2e'%3ED%3C/text%3E%3C/svg%3E" alt="Profil"><h3>Peserta DConsulting</h3><p>akun terdaftar</p></div>
+<div class="sec cal"><h4>Kalender</h4><table><tr><td>Min</td><td>Sen</td><td>Sel</td><td>Rab</td><td>Kam</td><td>Jum</td><td>Sab</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td>1</td></tr><tr><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td></tr><tr><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td><td>14</td><td>15</td></tr><tr><td>16</td><td>17</td><td>18</td><td>19</td><td class=today>20</td><td>21</td><td>22</td></tr></table></div>
+<div class="sec sched"><h4>Jadwal</h4><div><b>Hari ini</b><br>Materi perpajakan</div><div><b>Besok</b><br>Lanjutkan course</div></div>
+</div>"#;
     format!(
-        "<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>{}</title><style>body{{font:16px system-ui;margin:0;background:#fafafa;color:#111}}\
-main{{max-width:760px;margin:0 auto;padding:24px}}a{{color:#0645ad}}nav a{{margin-right:12px}}\
-.bar{{background:#e6e6e6;border-radius:8px;height:10px;overflow:hidden}}.bar i{{display:block;height:100%;background:#16a34a}}\
-li{{margin:6px 0}}.done{{color:#16a34a}}.muted{{color:#666}}\
-form{{display:inline}}button,.btn{{background:#0645ad;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block}}\
-input{{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px}}\
-.card{{background:#fff;border:1px solid #e5e5e5;border-radius:8px;padding:16px;margin:12px 0}}</style></head><body>\
-<main><nav><a href='/katalog'>Katalog</a><a href='/courses'>Course</a><a href='/login'>Login</a></nav>{}</main></body></html>",
-        esc(title), body
+        "<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{}</title><style>{}</style></head>\
+<body><div class=app>{}{}<div class=main><div class=top><div><h1>{}</h1><p>Mari belajar sesuatu yang baru hari ini!</p></div>\
+<div class=search>🔍 <input placeholder='Cari course, materi...'></div><div class=bell>🔔</div></div>{}</div>{}</div></body></html>",
+        esc(title), css, menu, "", greet, body, right
     )
 }
 
@@ -49,25 +104,27 @@ pub fn login_done(email: &str) -> String {
     )
 }
 
-pub fn course_list(courses: &[Course], warning: Option<&str>) -> String {
-    let note = warning
-        .map(|w| format!("<p class=muted>Catatan: {}</p>", esc(w)))
-        .unwrap_or_default();
-    let items: String = courses
-        .iter()
-        .map(|c| {
-            format!(
-                "<li><a href='/courses/{0}'>{1}</a> — {2} lesson</li>",
-                esc(&c.slug),
-                esc(&c.title),
-                c.total()
-            )
-        })
-        .collect();
-    shell(
-        "Daftar Course",
-        &format!("<h1>Daftar Course</h1>{note}<ul>{items}</ul>"),
-    )
+pub fn course_list(courses: &[Course], warning: Option<&str>, progress: Option<&crate::course::Progress>, email: &str) -> String {
+    let note = warning.map(|w| format!("<p class=muted>Catatan: {}</p>", esc(w))).unwrap_or_default();
+    let cards: String = courses.iter().map(|c| {
+        let (pct,label) = match progress {
+            Some(p) => (p.percent(c), format!("Completed: {}%", p.percent(c))),
+            None => (0, "Klik untuk mulai".to_string()),
+        };
+        let logged = !email.eq_ignore_ascii_case("guest");
+        format!("<div class=card><div class=ic>📘</div><h3><a href='/courses/{slug}'>{title}</a></h3>\
+<div class=sub>{n} materi · {v} video</div><div class=stats><span>📹 {v}</span><span>✓ {done}</span><span>👤 {who}</span></div>\
+<div class=pbar><span style='width:{pct}%'></span></div><span class=pct>{label}</span></div>",
+            slug=esc(&c.slug), title=esc(&c.title), n=c.total(),
+            v=c.lessons.iter().map(|l| l.videos.len()).sum::<usize>(),
+            done=c.lessons.iter().filter(|l| progress.map(|p|p.completed.iter().any(|x|x==&l.id)).unwrap_or(false)).count(),
+            who=esc(email), pct=pct, label=label)
+    }).collect();
+    shell("My Courses", &format!("<div class=sec><div class=sec-h><h2>My Courses</h2><span class=see>See all →</span></div>\
+<div class=tabs><span class=on>All</span><span>Active</span><span>Completed</span></div><div class=cards>{cards}</div>{note}</div>\
+<div class=sec><div class=sec-h><h2>Home Tasks</h2><span class=see>Lanjutkan belajar →</span></div>\
+<div class=cards><div class=navy><b>Lanjutkan course</b><p style='font-size:12px;opacity:.8'>Selesaikan materi yang sudah dibuka.</p><span style='font-size:11px'>Prioritas: Tinggi</span></div>\
+<div class=yellow><b>Sertifikat</b><p style='font-size:12px'>Otomatis terbit setelah 100%.</p><span style='font-size:11px'>Prioritas: Rendah</span></div></div></div>", cards=cards, note=note))
 }
 
 /// csrf = sid sesi (dari cookie). Boleh kosong untuk guest (form complete akan 403).
@@ -240,4 +297,30 @@ pub fn certificate_page(cert: &Certificate, course_title: &str) -> String {
             cert.issued_at
         ),
     )
+}
+
+pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[Course]) -> String {
+    let total_lessons: usize = courses.iter().map(|c| c.total()).sum();
+    let done_all: usize = rows.iter().map(|(_, v)| {
+        serde_json::from_value::<crate::course::Progress>(v.clone())
+            .map(|p| p.completed.len()).unwrap_or(0)
+    }).sum();
+    let table: String = rows.iter().map(|(email, v)| {
+        let p: crate::course::Progress = serde_json::from_value(v.clone()).unwrap_or_default();
+        let cells: String = courses.iter().map(|c| {
+            let n = p.percent(c);
+            let color = if n >= 100 { "#2ecc71" } else if n > 0 { "#ffd86b" } else { "#eef0f2" };
+            format!("<td style='text-align:center'><span style='display:inline-block;min-width:38px;padding:3px 6px;border-radius:7px;background:{color}'>{n}%</span></td>")
+        }).collect();
+        format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(email), cells, p.completed.len())
+    }).collect();
+    let heads: String = courses.iter().map(|c| format!("<th>{}</th>", esc(&c.title))).collect();
+    shell("Admin — Progres Peserta", &format!(
+        "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
+<div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
+<div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
+<div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\
+<div class=sec><table style='width:100%;border-collapse:collapse;font-size:13px'>\
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead><tbody>{table}</tbody></table></div>",
+        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table))
 }

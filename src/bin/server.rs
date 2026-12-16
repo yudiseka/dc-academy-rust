@@ -11,7 +11,7 @@ use dc_academy_rust::auth::{
 };
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{
-    certificate_page, course_list, course_page, lesson_page, login_done, login_page,
+    admin_page, certificate_page, course_list, course_page, lesson_page, login_done, login_page,
 };
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
@@ -73,11 +73,11 @@ async fn lead(State(_s): State<AppState>, Form(l): Form<Lead>) -> impl IntoRespo
 
 // ---- Course & progress ----
 
-async fn courses(State(s): State<AppState>) -> Html<String> {
-    Html(course_list(
-        &s.catalog.courses,
-        s.catalog.warning.as_deref(),
-    ))
+async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> {
+    let email = s.auth.email_of(&headers).await.unwrap_or_else(|| "guest".to_string());
+    let v = if email == "guest" { serde_json::Value::Null } else { s.db.progress_get(&email).await };
+    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    Html(course_list(&s.catalog.courses, s.catalog.warning.as_deref(), Some(&p), &email))
 }
 
 #[derive(Deserialize)]
@@ -427,6 +427,20 @@ async fn certificate(
     }
 }
 
+async fn admin_dashboard(
+    State(s): State<AppState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let expected = match std::env::var("DC_ADMIN_TOKEN") { Ok(v) => v, Err(_) => return (StatusCode::NOT_FOUND, Html(not_found())).into_response() };
+    if q.get("token").map(|t| *t == expected).unwrap_or(false) {
+        let rows = s.db.progress_all().await;
+        let email = "admin".to_string();
+        Html(admin_page(&email, &rows, &s.catalog.courses)).into_response()
+    } else {
+        Html(login_page(Some("/admin"), Some("Token admin tidak valid."))).into_response()
+    }
+}
+
 async fn progress_json(State(s): State<AppState>, Query(access): Query<Access>, headers: HeaderMap) -> impl IntoResponse {
     match who(&s, &headers, access.email.as_ref()).await {
         Some(e) => Json(s.db.progress_get(&e).await).into_response(),
@@ -474,6 +488,7 @@ async fn main() {
         .route("/courses/{slug}/certificate", get(certificate))
         .route("/login", get(login_get).post(login))
         .route("/progress", get(progress_json))
+        .route("/admin", get(admin_dashboard))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
         .with_state(state);
     let port: u16 = std::env::var("PORT")
