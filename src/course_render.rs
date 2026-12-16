@@ -288,11 +288,34 @@ pub fn lesson_page(
         )
     };
     let quiz = match &lesson.quiz {
-        Some(q) => format!(
-            "<div class=card><h2>Kuis</h2><p>Nilai lulus: {}</p><ol>{}</ol></div>",
-            q.pass_score,
-            q.questions.iter().map(|x| format!("<li>{}</li>", esc(&x.prompt))).collect::<String>()
-        ),
+        Some(q) => {
+            let prev_score = progress.quiz_scores.get(&lesson.id).copied().unwrap_or(0);
+            let qs = q.questions.iter().enumerate().map(|(i, x)| {
+                let opts = x.options.iter().enumerate().map(|(j, o)| format!(
+                    "<label style='display:block;margin:4px 0'><input type=radio name=q{} value='{}'> {}</label>",
+                    i, j, esc(o))).collect::<String>();
+                format!("<li style='margin-bottom:12px'><b>{}</b>{}</li>", esc(&x.prompt), opts)
+            }).collect::<String>();
+            let guest = email.eq_ignore_ascii_case("guest");
+            let action = if guest {
+                "<p class=muted>Login untuk mengerjakan kuis.</p>".to_string()
+            } else {
+                format!(
+                    "<form method=post action='/quiz/{slug}'>\
+<input type=hidden name=email value='{email}'>\
+<input type=hidden name=lesson_id value='{lid}'>\
+<input type=hidden name=csrf value='{csrf}'>\
+<input type=hidden name=answers id=quiz_answers value=''>\
+<ol>{qs}</ol><button class=btn type=submit onclick=\"var a=[];for(var i=0;i<{n};i++){{var v=document.querySelector('input[name=q'+i+']:checked');a.push(v?v.value:'-1');}}document.getElementById('quiz_answers').value=a.join(',');return true;\">Kirim Jawaban</button></form>",
+                    slug=esc(&course.slug), email=esc(email), lid=esc(&lesson.id),
+                    csrf=esc(csrf), qs=qs, n=q.questions.len())
+            };
+            format!(
+                "<div class=card><h2>Kuis</h2><p>Nilai lulus: {} · {} soal{}</p>{action}</div>",
+                q.pass_score, q.questions.len(),
+                if prev_score > 0 { format!(" · Nilai kamu: {}%", prev_score) } else { String::new() },
+                action=action)
+        },
         None => String::new(),
     };
     let nv = lesson.videos.len();
