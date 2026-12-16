@@ -7,7 +7,7 @@ use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use dc_academy_rust::auth::{
-    make_certificate, token_from_query, AuthState,
+    hash_password, make_certificate, token_from_query, AuthState,
 };
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{
@@ -86,7 +86,7 @@ async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> 
     }).cloned().collect();
     let v = if email == "guest" { serde_json::Value::Null } else { s.db.progress_get(&email).await };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(course_list(&visible, s.catalog.warning.as_deref(), Some(&p), &email))
+    Html(course_list(&visible, s.catalog.warning.as_deref(), Some(&p), &email, is_admin))
 }
 
 #[derive(Deserialize)]
@@ -134,7 +134,7 @@ async fn course_detail(
         None => serde_json::Value::Null,
     };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(course_page(c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers))).into_response()
+    Html(course_page(c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await)).into_response()
 }
 
 async fn lesson_detail(
@@ -161,7 +161,7 @@ async fn lesson_detail(
         None => serde_json::Value::Null,
     };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(lesson_page(c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers)))
+    Html(lesson_page(c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await))
         .into_response()
 }
 
@@ -427,7 +427,7 @@ async fn certificate(
         Some(v) => {
             let cert: dc_academy_rust::course::Certificate =
                 serde_json::from_value(v).unwrap_or_else(|_| make_certificate(c, &email));
-            Html(certificate_page(&cert, &c.title)).into_response()
+            Html(certificate_page(&cert, &c.title, Some(&email), require_admin(&s, &headers).await)).into_response()
         }
         None => (
             StatusCode::FORBIDDEN,
@@ -441,6 +441,75 @@ fn admin_deny() -> axum::response::Response {
     (StatusCode::FORBIDDEN, Html("403 — admin only".to_string())).into_response()
 }
 
+async fn logout(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    let sid = csrf_of(&headers);
+    if !sid.is_empty() { s.db.session_delete(&sid).await; }
+    let mut h = axum::http::HeaderMap::new();
+    h.insert(axum::http::header::LOCATION, "/".parse().unwrap());
+    h.insert(axum::http::header::SET_COOKIE,
+        "dc_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0".parse().unwrap());
+    (StatusCode::SEE_OTHER, h, "")
+}
+
+async fn settings_get(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    let email = session_email(&s, &headers).await;
+    if email == "guest" || email.is_empty() {
+        return redirect_to("/login");
+    }
+    let csrf = csrf_of(&headers);
+    let body = format!(r##"<div class=sec><div class=sec-h><h2>Pengaturan — Ganti Password</h2><span class=see>{email}</span></div>
+<form method=post action="/settings/password">
+<input type=hidden name=csrf value="{csrf}">
+<p><label>Password saat ini<br><input type=password name=old required style="width:100%;box-sizing:border-box"></label></p>
+<p><label>Password baru (minimal 8 karakter)<br><input type=password name=newpwd minlength=8 required style="width:100%;box-sizing:border-box"></label></p>
+<p><label>Ulangi password baru<br><input type=password name=confirm required style="width:100%;box-sizing:border-box"></label></p>
+<p><button class=btn type=submit>Simpan Password</button></p>
+</form></div>"##, email=email, csrf=csrf);
+    Html(dc_academy_rust::course_render::render_shell(
+        "Pengaturan", &body,
+        Some(&email), require_admin(&s, &headers).await,
+    )).into_response()
+}
+
+async fn settings_save(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>,
+) -> impl IntoResponse {
+    let email = session_email(&s, &headers).await;
+    if email == "guest" || email.is_empty() {
+        return redirect_to("/login");
+    }
+    let csrf = csrf_of(&headers);
+    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    }
+    let old = f.get("old").cloned().unwrap_or_default();
+    let np = f.get("newpwd").cloned().unwrap_or_default();
+    let cf = f.get("confirm").cloned().unwrap_or_default();
+    if np.len() < 8 || np != cf {
+        return redirect_to("/settings?msg=Password%20baru%20tidak%20valid");
+    }
+    // verifikasi password lama
+    if s.auth.login(&email, &old).await.is_none() {
+        return redirect_to("/settings?msg=Password%20lama%20salah");
+    }
+    let hash = match hash_password(&np) { Ok(h) => h, Err(_) => return redirect_to("/settings?msg=Gagal%20hash") };
+    let (_, role, active) = match s.db.user_get(&email).await { Some(u) => u, None => return redirect_to("/settings?msg=User%20tidak%20ditemukan") };
+    match s.db.user_put(&email, &hash, &role, active).await {
+        Ok(_) => redirect_to("/settings?msg=Password%20berhasil%20diubah"),
+        Err(_) => redirect_to("/settings?msg=Gagal%20simpan"),
+    }
+}
+
+fn redirect_to(path: &str) -> axum::response::Response {
+    let mut h = axum::http::HeaderMap::new();
+    h.insert(axum::http::header::LOCATION, path.parse().unwrap());
+    (StatusCode::SEE_OTHER, h, "").into_response()
+}
+
+async fn session_email(s: &AppState, headers: &HeaderMap) -> String {
+    let sid = csrf_of(headers);
+    s.db.session_email(&sid).await.unwrap_or_else(|| "admin".into())
+}
 async fn require_admin(s: &AppState, headers: &HeaderMap) -> bool {
     s.auth.is_admin(headers).await
 }
@@ -455,7 +524,7 @@ async fn admin_dashboard(State(s): State<AppState>, headers: HeaderMap) -> impl 
 
 async fn admin_users(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
-    Html(dc_academy_rust::admin_render::users_page(&s.db.user_list().await, q.get("msg").map(|x|x.as_str()))).into_response()
+    Html(dc_academy_rust::admin_render::users_page(&s.db.user_list().await, q.get("msg").map(|x|x.as_str()), &session_email(&s, &headers).await)).into_response()
 }
 async fn admin_user_new(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
@@ -498,7 +567,7 @@ async fn admin_user_delete(State(s): State<AppState>, headers: HeaderMap, Form(f
 async fn admin_courses(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
     Html(dc_academy_rust::admin_render::courses_page(
-        &s.db.course_meta_all().await, &s.db.assign_list().await, q.get("msg").map(|x|x.as_str()))).into_response()
+        &s.db.course_meta_all().await, &s.db.assign_list().await, q.get("msg").map(|x|x.as_str()), &session_email(&s, &headers).await)).into_response()
 }
 async fn admin_course_edit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
@@ -649,6 +718,9 @@ async fn main() {
         .route("/courses/{slug}/quiz", post(quiz))
         .route("/courses/{slug}/certificate", get(certificate))
         .route("/login", get(login_get).post(login))
+        .route("/logout", get(logout))
+        .route("/settings", get(settings_get))
+        .route("/settings/password", post(settings_save))
         .route("/progress", get(progress_json))
         .route("/admin", get(admin_dashboard))
         .route("/admin/users", get(admin_users))

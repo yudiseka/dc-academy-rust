@@ -151,6 +151,10 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
+    pub async fn session_delete(&self, sid: &str) {
+        let _ = self.client.execute("DELETE FROM dc_sessions WHERE sid=$1", &[&sid]).await;
+    }
+
     pub async fn session_email(&self, sid: &str) -> Option<String> {
         self.client
             .query_opt("SELECT email FROM dc_sessions WHERE sid=$1", &[&sid])

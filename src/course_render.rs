@@ -3,7 +3,8 @@
 use crate::course::{Certificate, Course, Lesson, Progress};
 use crate::render::esc;
 
-pub fn render_shell(title: &str, body: &str) -> String {
+pub fn render_shell(title: &str, body: &str, email: Option<&str>, is_admin: bool) -> String {
+    let logged_in = email.is_some();
     let css = r#"
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f7f8fa;color:#2d3436}
 a{color:#2d3436;text-decoration:none}a:hover{color:#b8860b}
@@ -48,20 +49,31 @@ input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
 .navy{background:#1a1a2e;color:#fff;border-radius:14px;padding:15px}.yellow{background:#ffd86b;color:#1a1a2e;border-radius:14px;padding:15px}
 @media(max-width:1050px){.app{grid-template-columns:1fr}.side,.right{display:none}}
 "#;
-    let menu = r#"<div class=side>
+    let admin_link = if is_admin {
+        "<a href=\"/admin\"><span class=ic>⚙</span> Admin</a>\n".to_string()
+    } else { String::new() };
+    let auth_link = if logged_in {
+        "<a href=\"/logout\"><span class=ic>↪</span> Logout</a>".to_string()
+    } else {
+        "<a href=\"/login\"><span class=ic>↪</span> Login</a>".to_string()
+    };
+    let setting_link = if logged_in {
+        "<a href=\"/settings\"><span class=ic>🔒</span> Pengaturan</a>\n".to_string()
+    } else { String::new() };
+    let user_label = email.map(esc).unwrap_or_else(|| "Guest".to_string());
+    let menu = format!(r#"<div class=side>
 <div class=logo><i>✏️</i> DC ACADEMY</div>
 <nav class=menu>
 <a class=active href="/"><span class=ic>▦</span> Dashboard</a>
 <a href="/courses"><span class=ic>▤</span> My Courses</a>
 <a href="/progress"><span class=ic>✓</span> Progres <span class=badge>2</span></a>
-<a href="/progress"><span class=ic>⚙</span> Admin</a>
-<a href="/login"><span class=ic>↪</span> Login</a>
+{admin_link}{setting_link}{auth_link}
 </nav>
 <div class=help><h4>Pusat Bantuan</h4><p>Ada masalah? Hubungi tim DConsulting.</p><a href="https://wa.me/6282229993586">Hubungi kami</a></div>
-</div>"#;
+</div>"#, admin_link=admin_link, setting_link=setting_link, auth_link=auth_link);
     let greet = "Halo Peserta 👋";
     let right = r#"<div class=right>
-<div class="sec prof"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='58' height='58'%3E%3Crect width='58' height='58' fill='%23ffd86b'/%3E%3Ctext x='29' y='40' font-size='30' text-anchor='middle' fill='%231a1a2e'%3ED%3C/text%3E%3C/svg%3E" alt="Profil"><h3>Peserta DConsulting</h3><p>akun terdaftar</p></div>
+<div class="sec prof"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='58' height='58'%3E%3Crect width='58' height='58' fill='%23ffd86b'/%3E%3Ctext x='29' y='40' font-size='30' text-anchor='middle' fill='%231a1a2e'%3ED%3C/text%3E%3C/svg%3E" alt="Profil"><h3>{user_label}</h3><p>akun terdaftar</p></div>
 <div class="sec cal"><h4>Kalender</h4><table><tr><td>Min</td><td>Sen</td><td>Sel</td><td>Rab</td><td>Kam</td><td>Jum</td><td>Sab</td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td>1</td></tr><tr><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td></tr><tr><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td><td>14</td><td>15</td></tr><tr><td>16</td><td>17</td><td>18</td><td>19</td><td class=today>20</td><td>21</td><td>22</td></tr></table></div>
 <div class="sec sched"><h4>Jadwal</h4><div><b>Hari ini</b><br>Materi perpajakan</div><div><b>Besok</b><br>Lanjutkan course</div></div>
 </div>"#;
@@ -69,7 +81,7 @@ input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
         "<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{}</title><style>{}</style></head>\
 <body><div class=app>{}{}<div class=main><div class=top><div><h1>{}</h1><p>Mari belajar sesuatu yang baru hari ini!</p></div>\
 <div class=search>🔍 <input placeholder='Cari course, materi...'></div><div class=bell>🔔</div></div>{}</div>{}</div></body></html>",
-        esc(title), css, menu, "", greet, body, right
+        esc(title), css, menu, "", greet, body, right.replace("{user_label}", &user_label)
     )
 }
 
@@ -91,6 +103,7 @@ pub fn login_page(next: Option<&str>, error: Option<&str>) -> String {
             err = err,
             next = esc(next),
         ),
+        None, false,
     )
 }
 
@@ -102,10 +115,11 @@ pub fn login_done(email: &str) -> String {
 <p><a class=btn href='/courses'>Lihat course</a></p>",
             esc(email)
         ),
+        None, false,
     )
 }
 
-pub fn course_list(courses: &[Course], warning: Option<&str>, progress: Option<&crate::course::Progress>, email: &str) -> String {
+pub fn course_list(courses: &[Course], warning: Option<&str>, progress: Option<&crate::course::Progress>, email: &str, is_admin: bool) -> String {
     let note = warning.map(|w| format!("<p class=muted>Catatan: {}</p>", esc(w))).unwrap_or_default();
     let cards: String = courses.iter().map(|c| {
         let (pct,label) = match progress {
@@ -125,11 +139,11 @@ pub fn course_list(courses: &[Course], warning: Option<&str>, progress: Option<&
 <div class=tabs><span class=on>All</span><span>Active</span><span>Completed</span></div><div class=cards>{cards}</div>{note}</div>\
 <div class=sec><div class=sec-h><h2>Home Tasks</h2><span class=see>Lanjutkan belajar →</span></div>\
 <div class=cards><div class=navy><b>Lanjutkan course</b><p style='font-size:12px;opacity:.8'>Selesaikan materi yang sudah dibuka.</p><span style='font-size:11px'>Prioritas: Tinggi</span></div>\
-<div class=yellow><b>Sertifikat</b><p style='font-size:12px'>Otomatis terbit setelah 100%.</p><span style='font-size:11px'>Prioritas: Rendah</span></div></div></div>", cards=cards, note=note))
+<div class=yellow><b>Sertifikat</b><p style='font-size:12px'>Otomatis terbit setelah 100%.</p><span style='font-size:11px'>Prioritas: Rendah</span></div></div></div>", cards=cards, note=note), Some(email), is_admin)
 }
 
 /// csrf = sid sesi (dari cookie). Boleh kosong untuk guest (form complete akan 403).
-pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str) -> String {
+pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str, is_admin: bool) -> String {
     let pct = progress.percent(course);
     let logged_in = !email.eq_ignore_ascii_case("guest");
     let items: String = course
@@ -210,6 +224,7 @@ pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str
             login_note,
             ""
         ),
+        Some(email), is_admin,
     )
 }
 
@@ -219,6 +234,7 @@ pub fn lesson_page(
     progress: &Progress,
     email: &str,
     csrf: &str,
+    is_admin: bool,
 ) -> String {
     let done = progress.completed.iter().any(|c| c == &lesson.id);
     let total = course.lessons.len();
@@ -306,10 +322,11 @@ function onYouTubeIframeAPIReady(){
             content=lesson.content_html,
             video=video, quiz=quiz, nav=nav, action=action
         ),
+        Some(email), is_admin,
     )
 }
 
-pub fn certificate_page(cert: &Certificate, course_title: &str) -> String {
+pub fn certificate_page(cert: &Certificate, course_title: &str, email: Option<&str>, is_admin: bool) -> String {
     render_shell(
         "Sertifikat",
         &format!(
@@ -324,6 +341,7 @@ pub fn certificate_page(cert: &Certificate, course_title: &str) -> String {
             esc(&cert.code),
             cert.issued_at
         ),
+        email, is_admin,
     )
 }
 
@@ -361,5 +379,5 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
 <div class=sec><table style='width:100%;border-collapse:collapse;font-size:13px'>\
 <thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead><tbody>{table}</tbody></table></div>\
 <div class=sec><div class=sec-h><h2>Durasi Tonton Video per Minggu</h2><span class=see>Week = Senin UTC</span></div>{watch_table}</div>",
-        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table, watch_table=watch_table))
+        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table, watch_table=watch_table), Some(email), true)
 }

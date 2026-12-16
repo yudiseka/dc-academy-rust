@@ -9,11 +9,11 @@ fn form(title: &str, inner: &str, back: &str) -> String {
     )
 }
 
-pub fn shell_admin(title: &str, body: &str) -> String {
-    crate::course_render::render_shell(title, body)
+pub fn shell_admin(title: &str, body: &str, email: &str) -> String {
+    crate::course_render::render_shell(title, body, Some(email), true)
 }
 
-pub fn users_page(users: &[serde_json::Value], msg: Option<&str>) -> String {
+pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -> String {
     let rows: String = users.iter().map(|u| {
         let email = u["email"].as_str().unwrap_or("");
         let role = u["role"].as_str().unwrap_or("user");
@@ -33,7 +33,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>) -> String {
 <tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>\
 <p><a href='/admin/courses'>Kelola Course & Assignment →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
-        rows = rows, note = note))
+        rows = rows, note = note), email)
 }
 
 pub fn user_edit(email: &str, role: &str, active: bool, is_new: bool) -> String {
@@ -54,7 +54,7 @@ pub fn user_edit(email: &str, role: &str, active: bool, is_new: bool) -> String 
     form(if is_new { "User Baru" } else { "Edit User" }, &inner, "/admin")
 }
 
-pub fn courses_page(courses: &[(String, String, String, bool)], assigns: &[(String, String)], msg: Option<&str>) -> String {
+pub fn courses_page(courses: &[(String, String, String, bool)], assigns: &[(String, String)], msg: Option<&str>, email: &str) -> String {
     let rows: String = courses.iter().map(|(slug, title, _sku, active)| {
         let n = assigns.iter().filter(|(_, s)| s == slug).count();
         format!("<tr><td>{slug}</td><td>{title}</td><td>{active}</td><td>{n}</td><td>\
@@ -69,7 +69,7 @@ pub fn courses_page(courses: &[(String, String, String, bool)], assigns: &[(Stri
 <table style='width:100%;border-collapse:collapse;font-size:13px'><thead>\
 <tr style='border-bottom:2px solid #eef0f2'><th>Slug</th><th>Judul</th><th>Aktif</th><th>Di-assign</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div><p><a href='/admin'>← User</a></p>",
-        rows = rows, note = note))
+        rows = rows, note = note), email)
 }
 
 pub fn course_edit(slug: &str, title: &str, active: bool) -> String {
