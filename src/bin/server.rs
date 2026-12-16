@@ -654,10 +654,11 @@ async fn admin_course_save(State(s): State<AppState>, headers: HeaderMap, Form(f
 async fn admin_course_delete(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
     let slug = f.get("slug").cloned().unwrap_or_default();
-    match s.db.course_meta_del(&slug).await {
-        Ok(_) => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/admin/courses".to_string())]).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Html(e)).into_response(),
-    }
+    let _ = s.db.course_override_del(&slug).await;
+    let _ = s.db.course_meta_del(&slug).await;
+    if !slug.is_empty() { let _ = s.db.course_tombstone(&slug).await; }
+    s.catalog.write().await.courses.retain(|x| x.slug != slug);
+    redirect_to("/admin/courses?msg=Course%20dihapus")
 }
 async fn admin_assign(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
@@ -790,6 +791,7 @@ async fn admin_content_save(State(s): State<AppState>, headers: HeaderMap, Form(
     if let Err(e) = parsed {
         return redirect_to(&format!("/admin/content?msg=JSON%20invalid%3A%20{}", e));
     }
+    let _ = s.db.course_untombstone(&slug).await;
     match s.db.course_override_put(&slug, &title, &sku, &lessons_json, active).await {
         Ok(_) => {
             // course meta juga ikut, supaya assignment & daftar course konsisten
@@ -818,6 +820,7 @@ async fn admin_content_delete(State(s): State<AppState>, headers: HeaderMap, For
     let slug = f.get("slug").cloned().unwrap_or_default();
     let _ = s.db.course_override_del(&slug).await;
     let _ = s.db.course_meta_del(&slug).await;
+    if !slug.is_empty() { let _ = s.db.course_tombstone(&slug).await; }
     s.catalog.write().await.courses.retain(|x|x.slug!=slug);
     redirect_to("/admin/content?msg=Course%20dihapus")
 }
@@ -866,6 +869,13 @@ async fn main() {
             .await
             .expect("gagal konek Postgres (DATABASE_URL)"),
     );
+    // Course yang dihapus admin tidak boleh muncul lagi walaupun ada di courses.json.
+    {
+        let deleted = db.course_deleted().await;
+        if !deleted.is_empty() {
+            catalog.courses.retain(|c| !deleted.contains(&c.slug));
+        }
+    }
     // Override isi course dari DB (admin bisa buat/edit/hapus course & video).
     for (slug, title, sku, lessons_json, _active) in db.course_override_all().await {
         let lessons: Vec<dc_academy_rust::course::Lesson> =

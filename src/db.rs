@@ -117,6 +117,10 @@ impl Db {
                      assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                      PRIMARY KEY (email, course_slug)
                  );
+                 CREATE TABLE IF NOT EXISTS dc_course_deleted (
+                     slug TEXT PRIMARY KEY,
+                     deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
                  CREATE TABLE IF NOT EXISTS dc_leads (
                      id BIGSERIAL PRIMARY KEY,
                      name TEXT NOT NULL,
@@ -332,6 +336,18 @@ impl Db {
     }
     pub async fn course_meta_del(&self, slug:&str)->Result<(),String>{
         self.client.execute("DELETE FROM dc_courses WHERE slug=$1",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    /// Tandai course sebagai dihapus permanen (jangan muncul lagi setelah restart).
+    pub async fn course_tombstone(&self, slug:&str)->Result<(),String>{
+        self.client.execute("INSERT INTO dc_course_deleted(slug) VALUES($1) ON CONFLICT DO NOTHING",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn course_untombstone(&self, slug:&str)->Result<(),String>{
+        self.client.execute("DELETE FROM dc_course_deleted WHERE slug=$1",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn course_deleted(&self)->std::collections::HashSet<String>{
+        match self.client.query("SELECT slug FROM dc_course_deleted",&[]).await {
+            Ok(rows)=>rows.iter().map(|r|r.get(0)).collect(), Err(_)=>std::collections::HashSet::new(),
+        }
     }
 
     pub async fn cert_put(

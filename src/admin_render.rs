@@ -159,7 +159,23 @@ pub fn content_edit_page(slug: &str, title: &str, sku: &str, lessons_json: &str,
     // Rapikan JSON supaya mudah dibaca/diedit di textarea.
     let pretty = |raw: &str| -> String {
         match serde_json::from_str::<serde_json::Value>(raw) {
-            Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.to_string()),
+            Ok(mut v) => {
+                // Source lama memakai kind huruf kecil; normalisasi agar bisa di-save ulang.
+                if let Some(arr) = v.as_array_mut() {
+                    for item in arr.iter_mut() {
+                        let fixed = item.get("kind").and_then(|x| x.as_str()).map(|k| {
+                            match k.to_ascii_lowercase().as_str() {
+                                "text" => "Text", "video" => "Video", "quiz" => "Quiz",
+                                _ => k,
+                            }.to_string()
+                        });
+                        if let (Some(fixed), Some(obj)) = (fixed, item.as_object_mut()) {
+                            obj.insert("kind".into(), serde_json::Value::String(fixed));
+                        }
+                    }
+                }
+                serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.to_string())
+            }
             Err(_) => raw.to_string(),
         }
     };
