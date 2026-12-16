@@ -508,7 +508,7 @@ fn redirect_to(path: &str) -> axum::response::Response {
 
 async fn session_email(s: &AppState, headers: &HeaderMap) -> String {
     let sid = csrf_of(headers);
-    s.db.session_email(&sid).await.unwrap_or_else(|| "admin".into())
+    s.db.session_email(&sid).await.unwrap_or_default()
 }
 async fn require_admin(s: &AppState, headers: &HeaderMap) -> bool {
     s.auth.is_admin(headers).await

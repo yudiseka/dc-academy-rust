@@ -4,7 +4,7 @@ use crate::course::{Certificate, Course, Lesson, Progress};
 use crate::render::esc;
 
 pub fn render_shell(title: &str, body: &str, email: Option<&str>, is_admin: bool) -> String {
-    let logged_in = email.is_some();
+    let logged_in = email.map(|e| !e.is_empty() && e != "guest").unwrap_or(false);
     let css = r#"
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f7f8fa;color:#2d3436}
 a{color:#2d3436;text-decoration:none}a:hover{color:#b8860b}
@@ -60,7 +60,7 @@ input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
     let setting_link = if logged_in {
         "<a href=\"/settings\"><span class=ic>🔒</span> Pengaturan</a>\n".to_string()
     } else { String::new() };
-    let user_label = email.map(esc).unwrap_or_else(|| "Guest".to_string());
+    let user_label = if logged_in { email.map(esc).unwrap_or_default() } else { "Guest".to_string() };
     let menu = format!(r#"<div class=side>
 <div class=logo><i>✏️</i> DC ACADEMY</div>
 <nav class=menu>
@@ -373,6 +373,7 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
     };
     render_shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
+<div style='margin-bottom:14px'><a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
 <div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\

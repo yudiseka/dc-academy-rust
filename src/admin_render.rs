@@ -33,7 +33,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
 <table style='width:100%;border-collapse:collapse;font-size:13px'><thead>\
 <tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Akses</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>\
-<p><a href='/admin/courses'>Kelola Course & Assignment →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
+<p><a class=btn href='/admin/access'>Kelola Akses Course →</a> · <a href='/admin/courses'>Kelola Course →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
         rows = rows, note = note), email)
 }
 
