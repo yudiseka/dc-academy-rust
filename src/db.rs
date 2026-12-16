@@ -117,6 +117,15 @@ impl Db {
                      assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                      PRIMARY KEY (email, course_slug)
                  );
+                 CREATE TABLE IF NOT EXISTS dc_leads (
+                     id BIGSERIAL PRIMARY KEY,
+                     name TEXT NOT NULL,
+                     email TEXT NOT NULL,
+                     phone TEXT NOT NULL DEFAULT '',
+                     product_sku TEXT NOT NULL,
+                     source TEXT NOT NULL DEFAULT '',
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
                  CREATE TABLE IF NOT EXISTS dc_course_override (
                      slug TEXT PRIMARY KEY,
                      title TEXT NOT NULL,
@@ -362,4 +371,12 @@ impl Db {
                 })
             })
     }
+    /// Simpan lead pendaftaran internal (website berdiri sendiri).
+    pub async fn lead_save(&self, name: &str, email: &str, phone: &str, sku: &str, source: &str) -> Result<(), String> {
+        self.client.execute(
+            "INSERT INTO dc_leads (name,email,phone,product_sku,source) VALUES ($1,$2,$3,$4,$5)",
+            &[&name, &email, &phone, &sku, &source],
+        ).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+
 }

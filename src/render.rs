@@ -51,21 +51,24 @@ pub fn product_page(p: &Product, ins: Option<&Insight>) -> String {
         ),
         None => ("", &[][..], &[][..], &[][..], &[][..], &[][..]),
     };
+    let tag = strip_isi(tagline);
     let li = |items: &[String]| {
         items
             .iter()
-            .map(|x| format!("<li>{}</li>", esc(x)))
+            .filter(|x| !x.contains("[ISI"))
+            .map(|x| format!("<li>{}</li>", esc(&strip_isi(x))))
             .collect::<Vec<_>>()
             .join("")
     };
     let qa = |items: &[(String, String)]| {
         items
             .iter()
+            .filter(|(q, a)| !q.contains("[ISI") && !a.contains("[ISI"))
             .map(|(q, a)| {
                 format!(
                     "<details><summary>{}</summary><p>{}</p></details>",
-                    esc(q),
-                    esc(a)
+                    esc(&strip_isi(q)),
+                    esc(&strip_isi(a))
                 )
             })
             .collect::<Vec<_>>()
@@ -75,18 +78,14 @@ pub fn product_page(p: &Product, ins: Option<&Insight>) -> String {
     let paragraphs = desc
         .split('\n')
         .map(str::trim)
-        .filter(|x| !x.is_empty())
-        .map(|x| format!("<p>{}</p>", esc(x)))
+        .filter(|x| !x.is_empty() && !x.contains("academy.dconsulting.id") && !x.contains("myr.id"))
+        .map(|x| format!("<p>{}</p>", esc(&strip_isi(x))))
         .collect::<Vec<_>>()
         .join("");
-    let cta = if p.checkout_url.contains("dconsulting.id") && !p.checkout_url.contains("myr.id") {
-        format!(
-            "<a class=\"btn\" href=\"{}\">Lihat Harga & Daftar →</a>",
-            esc(&p.checkout_url)
-        )
-    } else {
-        "<p class=\"price\">Harga & pendaftaran di halaman resmi</p>".into()
-    };
+    let cta = format!(
+        "<a class=\"btn\" href='/daftar/{}'>Lihat Harga & Daftar →</a>",
+        esc(&p.slug)
+    );
 
     format!(
         r#"{head}
@@ -102,10 +101,10 @@ pub fn product_page(p: &Product, ins: Option<&Insight>) -> String {
 <section><h2>Keberatan yang wajar</h2>{obj}</section>
 </main><footer><div class="wrap">{full} • Harga mengikuti sumber data resmi.</div></footer>
 </body></html>"#,
-        head = head(&p.name, tagline),
+        head = head(&p.name, &tag),
         cat = esc(&p.category),
         name = esc(&p.name),
-        tag = esc(tagline),
+        tag = esc(&tag),
         price = esc(&p.price_label()),
         cta = cta,
         pain = li(pain),
@@ -149,6 +148,61 @@ pub fn not_found() -> String {
 <p><a class="btn" href="/">Kembali</a></p></section></main></body></html>"#,
         head("404", "Halaman tidak ditemukan")
     )
+}
+
+/// Halaman pendaftaran internal — tidak mengarah ke domain lain.
+pub fn enroll_page(p: &crate::model::Product, msg: Option<&str>) -> String {
+    let note = msg.map(|m| format!("<p class=muted>{}</p>", esc(m))).unwrap_or_default();
+    let body = format!(r##"<header class="hero"><div class="wrap"><nav><a href="/">Beranda</a><a href="/katalog">Katalog</a><a href="/p/{slug}">← Detail produk</a></nav>
+<div class="tag">{cat} • DConsulting</div><h1>{name}</h1>
+<p class="price">{price}</p>{note}</div></header>
+<main class="wrap">
+<section><h2>Daftar / Amankan Tempat</h2>
+<p>Isi data di bawah untuk mendaftar. Tim kami akan menghubungi Anda untuk proses pembayaran dan akses materi.</p>
+<form method=post action='/daftar/{slug}/kirim' style='max-width:520px'>
+<input type=hidden name=product_sku value='{sku}'>
+<input type=hidden name=source value=website>
+<p><label>Nama lengkap<br><input name=name required style='width:100%;box-sizing:border-box;padding:9px'></label></p>
+<p><label>Email<br><input name=email type=email required style='width:100%;box-sizing:border-box;padding:9px'></label></p>
+<p><label>No. WhatsApp<br><input name=phone style='width:100%;box-sizing:border-box;padding:9px'></label></p>
+<p><button class=btn type=submit>Kirim Pendaftaran →</button></p>
+</form></section>
+<section><h2>Ringkasan</h2><p><b>{full}</b></p><p class=muted>SKU {sku} • {seg}</p></section>
+</main>"##,
+        slug=esc(&p.slug), cat=esc(&p.category), name=esc(&p.name),
+        price=esc(&p.price_label()), note=note, full=esc(&p.full_name),
+        sku=esc(&p.sku), seg=esc(&p.segment));
+    format!(r#"<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{} — DConsulting</title><style>
+body{{margin:0;font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif;color:#0b1f33;background:#f7f9fb}}
+.wrap{{max-width:880px;margin:0 auto;padding:0 20px}}.hero{{background:#0b1f33;color:#fff;padding:28px 0}}
+.hero a{{color:#9fe3c8;margin-right:14px}}.hero h1{{margin:14px 0 6px}}.hero .price{{font-size:24px;color:#ffd35c;font-weight:700}}
+.tag{{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#9fe3c8}}
+main{{padding:10px 0 60px}}section{{padding:28px 0;border-bottom:1px solid #e3e9ef}}
+.btn{{display:inline-block;background:#0a7d55;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;border:0;cursor:pointer}}
+label{{font-size:14px}}input{{margin-top:4px}}.muted{{color:#6c757d;font-size:13px}}
+</style></head><body>{body}</body></html>"#, esc(&p.name), body=body)
+}
+
+/// Hilangkan placeholder "[ISI: ...]" dari teks yang tampil ke user.
+pub fn strip_isi(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    loop {
+        if let Some(i) = rest.find("[ISI") {
+            out.push_str(&rest[..i]);
+            rest = &rest[i..];
+            if let Some(j) = rest.find(']') {
+                rest = &rest[j + 1..];
+            } else {
+                let line_end = rest.find('\n').unwrap_or(rest.len());
+                rest = &rest[line_end..];
+            }
+        } else {
+            out.push_str(rest);
+            break;
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Guard untuk build/serve: gagal jika ada domain lama atau placeholder.

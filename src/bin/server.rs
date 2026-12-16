@@ -16,7 +16,7 @@ use dc_academy_rust::course_render::{
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
 use dc_academy_rust::db::Db;
-use dc_academy_rust::render::{catalog, not_found, product_page, sanity};
+use dc_academy_rust::render::{catalog, enroll_page, not_found, product_page, sanity};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -136,6 +136,33 @@ async fn course_detail(
     };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
     Html(course_page(&c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await)).into_response()
+}
+
+async fn enroll(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+    match s.products.iter().find(|p| p.slug == slug) {
+        Some(p) => {
+            let msg = q.get("msg").map(|x| x.as_str());
+            match sanity(&enroll_page(p, msg)) {
+                Ok(_) => Html(enroll_page(p, msg)).into_response(),
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("guard gagal: {e}")).into_response(),
+            }
+        }
+        None => not_found().into_response(),
+    }
+}
+
+async fn enroll_submit(State(s): State<AppState>, Path(slug): Path<String>, Form(l): Form<Lead>) -> impl IntoResponse {
+    let Some(p) = s.products.iter().find(|x| x.slug == slug).cloned() else {
+        return not_found().into_response();
+    };
+    let lead = Lead { product_sku: p.sku.clone(), source: "website".into(), ..l };
+    if !lead.valid() {
+        return redirect_to(&format!("/daftar/{}?msg=Data%20belum%20lengkap", slug));
+    }
+    match s.db.lead_save(&lead.name, &lead.email, &lead.phone, &lead.product_sku, &lead.source).await {
+        Ok(_) => redirect_to(&format!("/daftar/{}?msg=Pendaftaran%20diterima.%20Tim%20kami%20akan%20menghubungi%20Anda.", slug)),
+        Err(_) => redirect_to(&format!("/daftar/{}?msg=Gagal%20menyimpan.%20Coba%20lagi.", slug)),
+    }
 }
 
 async fn lesson_detail(
@@ -865,6 +892,8 @@ async fn main() {
         .route("/", get(courses))
         .route("/katalog", get(courses))
         .route("/p/{slug}", get(product))
+        .route("/daftar/{slug}", get(enroll))
+        .route("/daftar/{slug}/kirim", post(enroll_submit))
         .route("/leads", post(lead))
         .route("/courses", get(courses))
         .route("/courses/{slug}", get(course_detail))
