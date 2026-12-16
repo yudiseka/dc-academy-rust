@@ -1,5 +1,9 @@
 //! Halaman admin: kelola user & assignment course.
 use crate::render::esc;
+
+fn esc_textarea(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
 use crate::course::Course;
 
 fn form(title: &str, inner: &str, back: &str) -> String {
@@ -152,18 +156,39 @@ pub fn content_list_page(courses: &[Course], overridden: &[String], admin_email:
 
 /// Form edit isi course. lessons_json = array Lesson (JSON) di textarea.
 pub fn content_edit_page(slug: &str, title: &str, sku: &str, lessons_json: &str, is_new: bool, admin_email: &str) -> String {
-    let example = r##"[{"id":"l1","title":"VIDEO 1","order":1,"kind":"Video","content_html":"","source_url":"","wp_id":0,"topics":0,"videos":[{"title":"VIDEO 1","youtube_id":"dQw4w9WgXcQ"}],"quiz":null}]"##;
-    let val = if lessons_json.trim().is_empty() { example } else { lessons_json };
+    // Rapikan JSON supaya mudah dibaca/diedit di textarea.
+    let pretty = |raw: &str| -> String {
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.to_string()),
+            Err(_) => raw.to_string(),
+        }
+    };
+    let example = r##"[{
+  "id": "l1",
+  "title": "VIDEO 1",
+  "order": 1,
+  "kind": "Video",
+  "content_html": "<p>Isi materi teks di sini (boleh kosong)</p>",
+  "source_url": "",
+  "wp_id": 0,
+  "topics": 0,
+  "videos": [
+    { "title": "VIDEO 1", "youtube_id": "dQw4w9WgXcQ" },
+    { "title": "VIDEO 2", "youtube_id": "9bZkp7q19f0" }
+  ],
+  "quiz": null
+}]"##;
+    let val = pretty(if lessons_json.trim().is_empty() { example } else { lessons_json });
     let h = if is_new { "Course Baru" } else { "Edit Isi Course" };
     let body = format!(r##"<div class=sec><div class=sec-h><h2>{h}</h2><a href='/admin/content'>← Daftar course</a></div>
 <form method=post action='/admin/content/save'>
 <p><label>Slug (url)<br><input name=slug value='{slug}' required style='width:100%;box-sizing:border-box'></label></p>
 <p><label>Judul course<br><input name=title value='{title}' required style='width:100%;box-sizing:border-box'></label></p>
 <p><label>SKU (opsional)<br><input name=sku value='{sku}' style='width:100%;box-sizing:border-box'></label></p>
-<p><label>Isi materi (JSON array)<br><textarea name=lessons_json rows=18 style='width:100%;box-sizing:border-box;font-family:monospace;font-size:12px'>{lessons}</textarea></label></p>
+<p><label>Isi materi (JSON array)<br><textarea name=lessons_json rows=22 spellcheck=false style='width:100%;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;tab-size:2;white-space:pre'>{lessons}</textarea></label></p>
 <p class=muted>Setiap lesson bisa punya banyak video; website menampilkan 1 video per halaman. Ganti <b>youtube_id</b> dengan ID video YouTube (mis. dQw4w9WgXcQ).</p>
 <p><label><input type=checkbox name=active value=1 checked> Aktif</label></p>
 <p><button class=btn type=submit>Simpan Course</button></p>
-</form></div>"##, h=h, slug=esc(slug), title=esc(title), sku=esc(sku), lessons=esc(val));
+</form></div>"##, h=h, slug=esc(slug), title=esc(title), sku=esc(sku), lessons=esc_textarea(&val));
     shell_admin("Admin — Edit Isi", &body, admin_email)
 }
