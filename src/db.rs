@@ -137,6 +137,12 @@ impl Db {
                      lessons_json TEXT NOT NULL DEFAULT '[]',
                      active BOOLEAN NOT NULL DEFAULT true,
                      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_login_attempt (
+                     email TEXT PRIMARY KEY,
+                     fails INTEGER NOT NULL DEFAULT 0,
+                     locked_until BIGINT NOT NULL DEFAULT 0,
+                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                  );"
             )
             .await
@@ -265,6 +271,36 @@ impl Db {
             })).collect(),
             Err(_) => vec![],
         }
+    }
+
+    /// Rate limit login. Return (fails, locked_until_unix).
+    pub async fn login_attempt_get(&self, email: &str) -> (i32, i64) {
+        self.client.query_opt(
+            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=$1",
+            &[&email.to_lowercase()]).await.ok().flatten()
+            .map(|r| (r.get::<_,i32>(0), r.get::<_,i64>(1)))
+            .unwrap_or((0,0))
+    }
+    /// Catat gagal; jika <=5 kembalikan sisa percobaan, otherwise locked.
+    pub async fn login_attempt_fail(&self, email: &str, limit: i32, lock_secs: i64) -> (i32, i64) {
+        let now = crate::auth::now_secs() as i64;
+        self.client.query_opt(
+            "INSERT INTO dc_login_attempt(email,fails,locked_until,updated_at)
+             VALUES($1,1,0,now())
+             ON CONFLICT(email) DO UPDATE SET
+               fails=CASE WHEN dc_login_attempt.locked_until>$2
+                          THEN dc_login_attempt.fails ELSE dc_login_attempt.fails+1 END,
+               locked_until=CASE WHEN dc_login_attempt.fails+1>=$3
+                          THEN $2+$4 ELSE 0 END,
+               updated_at=now()
+             RETURNING fails,locked_until",
+            &[&email.to_lowercase(), &now, &limit, &lock_secs]).await.ok().flatten()
+            .map(|r| (r.get::<_,i32>(0), r.get::<_,i64>(1)))
+            .unwrap_or((limit, now+lock_secs))
+    }
+    pub async fn login_attempt_reset(&self, email: &str) {
+        let _ = self.client.execute(
+            "DELETE FROM dc_login_attempt WHERE email=$1", &[&email.to_lowercase()]).await;
     }
 
     pub async fn user_put(&self, email: &str, hash: &str, role: &str, active: bool) -> Result<(),String> {

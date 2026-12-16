@@ -249,23 +249,33 @@ async fn login_get(Query(q): Query<LoginQuery>) -> impl IntoResponse {
 
 async fn login(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> impl IntoResponse {
-    let Some((sid, _role)) = s.auth.login(&f.email, &f.password).await else {
-        return (
+    let (sid, _role) = match s.auth.login(&f.email, &f.password).await {
+        Ok(Some(v)) => v,
+        Ok(None) => return (
             StatusCode::SEE_OTHER,
             [(axum::http::header::LOCATION, "/login?error=Email%20atau%20password%20salah".to_string())],
-        )
-            .into_response();
+        ).into_response(),
+        Err(msg) => {
+            let enc = urlencode(&msg);
+            return (
+                StatusCode::SEE_OTHER,
+                [(axum::http::header::LOCATION, format!("/login?error={enc}"))],
+            ).into_response();
+        }
     };
     use axum::http::header::SET_COOKIE;
+    // Secure hanya saat HTTPS (proxy Cloudflare); local HTTP tetap jalan.
+    let secure = is_https(&headers);
     let mut cookies = axum::http::HeaderMap::new();
-    cookies.append(
-        SET_COOKIE,
+    let cookie = if secure {
+        format!("dc_sid={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure")
+    } else {
         format!("dc_sid={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400")
-            .parse()
-            .unwrap(),
-    );
+    };
+    cookies.append(SET_COOKIE, cookie.parse().unwrap());
     // sid juga tersedia untuk form CSRF via halaman (bukan cookie) — form
     // mengambilnya dari render server, lihat csrf_of().
     let next = f
@@ -554,7 +564,7 @@ async fn settings_save(
         return redirect_to("/settings?msg=Password%20baru%20tidak%20valid");
     }
     // verifikasi password lama
-    if s.auth.login(&email, &old).await.is_none() {
+    if !s.auth.verify_password(&email, &old).await {
         return redirect_to("/settings?msg=Password%20lama%20salah");
     }
     let hash = match hash_password(&np) { Ok(h) => h, Err(_) => return redirect_to("/settings?msg=Gagal%20hash") };
@@ -563,6 +573,24 @@ async fn settings_save(
         Ok(_) => redirect_to("/settings?msg=Password%20berhasil%20diubah"),
         Err(_) => redirect_to("/settings?msg=Gagal%20simpan"),
     }
+}
+
+fn is_https(headers: &HeaderMap) -> bool {
+    // Cloudflare mengirim X-Forwarded-Proto: https
+    headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("https")).unwrap_or(false)
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 fn redirect_to(path: &str) -> axum::response::Response {

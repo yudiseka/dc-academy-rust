@@ -40,15 +40,51 @@ impl AuthState {
     }
 
     /// Login dengan email + password. Hash argon2 disimpan di DB.
-    pub async fn login(&self, email: &str, password: &str) -> Option<(String, String)> {
+    /// Rate limit: 5 gagal -> lock 15 menit per email.
+    pub async fn login(&self, email: &str, password: &str) -> Result<Option<(String, String)>, String> {
         use argon2::{Argon2, PasswordHash, PasswordVerifier};
-        let (hash, role, active) = self.db.user_get(email).await?;
-        if !active { return None; }
-        let parsed = PasswordHash::new(&hash).ok()?;
-        Argon2::default().verify_password(password.as_bytes(), &parsed).ok()?;
+        let email = email.trim().to_lowercase();
+        let now = now_secs() as i64;
+        let (fails, locked_until) = self.db.login_attempt_get(&email).await;
+        if locked_until > now {
+            let sisa = (locked_until - now).max(1);
+            return Err(format!("Terlalu banyak percobaan. Coba lagi dalam {} detik.", sisa));
+        }
+        if fails >= 5 {
+            // lock kedaluwarsa: bersihkan counter lama
+            self.db.login_attempt_reset(&email).await;
+        }
+        let ok = match self.db.user_get(&email).await {
+            Some((hash, _, true)) => {
+                PasswordHash::new(&hash).ok()
+                    .and_then(|p| Argon2::default().verify_password(password.as_bytes(), &p).ok())
+                    .is_some()
+            }
+            _ => false,
+        };
+        if !ok {
+            let (_, lock) = self.db.login_attempt_fail(&email, 5, 900).await;
+            if lock > now {
+                return Err("Terlalu banyak percobaan. Akun dikunci 15 menit.".to_string());
+            }
+            return Ok(None);
+        }
+        self.db.login_attempt_reset(&email).await;
+        let role = self.db.user_get(&email).await.map(|(_,r,_)| r).unwrap_or_default();
         let sid = format!("sid-{:016x}", now_nanos());
-        self.db.session_put(&sid, &email.to_lowercase()).await.ok()?;
-        Some((sid, role))
+        self.db.session_put(&sid, &email).await.map_err(|e| e)?;
+        Ok(Some((sid, role)))
+    }
+
+    /// Verifikasi password tanpa membuat session / tanpa rate-limit (ubah password).
+    pub async fn verify_password(&self, email: &str, password: &str) -> bool {
+        use argon2::{Argon2, PasswordHash, PasswordVerifier};
+        match self.db.user_get(&email.trim().to_lowercase()).await {
+            Some((hash, _, true)) => PasswordHash::new(&hash).ok()
+                .and_then(|p| Argon2::default().verify_password(password.as_bytes(), &p).ok())
+                .is_some(),
+            _ => false,
+        }
     }
 
     pub async fn role_of(&self, headers: &HeaderMap) -> Option<String> {
