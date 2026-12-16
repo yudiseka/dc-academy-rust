@@ -1,5 +1,6 @@
 //! Halaman admin: kelola user & assignment course.
 use crate::render::esc;
+use crate::course::Course;
 
 fn form(title: &str, inner: &str, back: &str) -> String {
     format!(
@@ -19,7 +20,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
         let role = u["role"].as_str().unwrap_or("user");
         let active = u["active"].as_bool().unwrap_or(false);
         let courses = u["courses"].as_i64().unwrap_or(0);
-        format!("<tr><td>{email}</td><td>{role}</td><td>{active}</td><td>{courses}</td><td>\
+        format!("<tr><td>{email}</td><td>{role}</td><td>{active}</td><td>{courses}</td><td><a href='/admin/access?email={email}'>kelola akses</a></td><td>\
 <a href='/admin/user/edit?email={email}'>edit</a> · \
 <form style='display:inline' method=post action='/admin/user/delete'><input type=hidden name=email value='{email}'>\
 <button type=submit onclick=\"return confirm('Hapus user ini?')\">hapus</button></form></td></tr>",
@@ -30,7 +31,7 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
         "<div class=sec><div class=sec-h><h2>Kelola User</h2>\
 <a class=btn href='/admin/user/new'>+ User baru</a></div>{note}\
 <table style='width:100%;border-collapse:collapse;font-size:13px'><thead>\
-<tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Aksi</th></tr></thead>\
+<tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Role</th><th>Aktif</th><th>Course</th><th>Akses</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>\
 <p><a href='/admin/courses'>Kelola Course & Assignment →</a> · <a href='/admin/durasi'>Durasi Tonton →</a></p>",
         rows = rows, note = note), email)
@@ -92,4 +93,39 @@ pub fn assign_page(slug: &str, users: &[serde_json::Value], assigned: &[String])
     form(&format!("Assignment — {}", slug), &format!(
         "<input type=hidden name=slug value='{}'><p class=muted>Centang user yang boleh mengakses course ini.</p>{}",
         esc(slug), boxes), "/admin/courses")
+}
+
+
+/// Kelola akses course untuk SATU user (tambah/hapus akses).
+pub fn access_page(email: &str, courses: &[Course], assigned: &[String], admin_email: &str) -> String {
+    let rows: String = courses.iter().map(|c| {
+        let on = assigned.iter().any(|x| x == &c.slug);
+        let (act, cls, label) = if on {
+            ("del", "btn-outline-danger", "Hapus akses")
+        } else {
+            ("add", "btn", "Tambah akses")
+        };
+        let badge = if on { "<span style='color:#1a7f37;font-weight:700'>● Aktif</span>" } else { "<span style='color:#9aa0a6'>○ Tidak ada akses</span>" };
+        format!("<tr><td>{title}</td><td style='font-size:12px;color:#6c757d'>{slug}</td><td>{badge}</td><td>\
+<form method=post action='/admin/access'>
+<input type=hidden name=email value='{email}'>
+<input type=hidden name=slug value='{slug}'>
+<input type=hidden name=act value='{act}'>
+<button class='{cls}' type=submit>{label}</button>
+</form></td></tr>",
+            title=esc(&c.title), slug=esc(&c.slug), badge=badge, email=esc(email), act=act, cls=cls, label=label)
+    }).collect();
+    let user_opts: String = courses.iter().map(|c| format!("<option value='{slug}'>{title}</option>", slug=esc(&c.slug), title=esc(&c.title))).collect();
+    let body = format!(r##"<div class=sec><div class=sec-h><h2>Akses Course — {email}</h2><a href='/admin/users'>← User</a></div>
+<table style='width:100%;border-collapse:collapse;font-size:13px'>
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Slug</th><th>Status</th><th>Aksi</th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+<div class=sec><div class=sec-h><h2>Tambah akses cepat</h2></div>
+<form method=post action='/admin/access'>
+<input type=hidden name=email value='{email}'>
+<input type=hidden name=act value='add'>
+<p><label>Course<br><select name=slug style='width:100%;box-sizing:border-box;padding:8px'>{opts}</select></label></p>
+<p><button class=btn type=submit>Tambah akses</button></p>
+</form></div>"##, email=esc(email), rows=rows, opts=user_opts);
+    shell_admin("Admin — Akses Course", &body, admin_email)
 }

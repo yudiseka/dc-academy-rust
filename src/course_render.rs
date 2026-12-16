@@ -381,3 +381,21 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
 <div class=sec><div class=sec-h><h2>Durasi Tonton Video per Minggu</h2><span class=see>Week = Senin UTC</span></div>{watch_table}</div>",
         email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table, watch_table=watch_table), Some(email), true)
 }
+
+
+/// Halaman progres pribadi user (HTML, bukan JSON).
+pub fn progress_page(courses: &[Course], progress: &Progress, email: &str, is_admin: bool) -> String {
+    let rows: String = courses.iter().map(|c| {
+        let pct = progress.percent(c);
+        let done = c.lessons.iter().filter(|l| progress.completed.iter().any(|x| x == &l.id)).count();
+        let total = c.total();
+        let cert = if pct >= 100 { "<span style='color:#1a7f37;font-weight:700'>✓ Sertifikat</span>" } else { "—" };
+        format!("<tr><td><a href='/courses/{slug}'>{title}</a></td><td>{done}/{total} materi</td><td style='width:35%'><div class=bar><span style='width:{pct}%'></span></div></td><td>{pct}%</td><td>{cert}</td></tr>",
+            slug=esc(&c.slug), title=esc(&c.title), done=done, total=total, pct=pct, cert=cert)
+    }).collect();
+    let body = format!(r##"<div class=sec><div class=sec-h><h2>Progres Belajar Saya</h2><span class=see>{email}</span></div>
+<table style='width:100%;border-collapse:collapse;font-size:13px'>
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Materi</th><th>Progres</th><th>%</th><th>Status</th></tr></thead>
+<tbody>{rows}</tbody></table></div>"##, email=esc(email), rows=rows);
+    render_shell("Progres Saya", &body, Some(email), is_admin)
+}

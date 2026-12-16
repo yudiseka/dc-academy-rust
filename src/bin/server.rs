@@ -11,7 +11,7 @@ use dc_academy_rust::auth::{
 };
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{
-    admin_page, certificate_page, course_list, course_page, lesson_page, login_done, login_page,
+    admin_page, certificate_page, course_list, course_page, lesson_page, login_done, login_page, progress_page,
 };
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
@@ -673,10 +673,43 @@ async fn watch(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<Watc
 }
 
 async fn progress_json(State(s): State<AppState>, Query(access): Query<Access>, headers: HeaderMap) -> impl IntoResponse {
-    match who(&s, &headers, access.email.as_ref()).await {
-        Some(e) => Json(s.db.progress_get(&e).await).into_response(),
-        None => (StatusCode::FORBIDDEN, Json(json!({"ok": false}))).into_response(),
-    }
+    let email = match who(&s, &headers, access.email.as_ref()).await {
+        Some(e) => e,
+        None => return redirect_to("/login"),
+    };
+    let assigned: Vec<String> = s.db.assign_list().await.into_iter()
+        .filter(|(e,_)| e == &email).map(|(_,sl)|sl).collect();
+    let is_admin = require_admin(&s, &headers).await;
+    let my_courses: Vec<_> = s.catalog.courses.iter()
+        .filter(|c| is_admin || assigned.iter().any(|a| a == &c.slug)).cloned().collect();
+    let v = s.db.progress_get(&email).await;
+    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    Html(progress_page(&my_courses, &p, &email, is_admin)).into_response()
+}
+
+async fn admin_access(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
+    if email.is_empty() { return redirect_to("/admin/users"); }
+    let assigned: Vec<String> = s.db.assign_list().await.into_iter()
+        .filter(|(e,_)| e == &email).map(|(_,sl)|sl).collect();
+    let courses: Vec<dc_academy_rust::course::Course> = s.catalog.courses.clone();
+    Html(dc_academy_rust::admin_render::access_page(&email, &courses, &assigned, &session_email(&s, &headers).await)).into_response()
+}
+
+async fn admin_access_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
+    let slug = f.get("slug").cloned().unwrap_or_default();
+    let act = f.get("act").cloned().unwrap_or_default();
+    if email.is_empty() || slug.is_empty() { return redirect_to("/admin/users"); }
+    let res = if act == "del" {
+        s.db.assign_del(&email, &slug).await
+    } else {
+        s.db.assign_add(&email, &slug).await
+    };
+    let msg = if res.is_ok() { "akses%20berhasil%20diubah" } else { "gagal%20ubah%20akses" };
+    redirect_to(&format!("/admin/access?email={}&msg={}", email, msg))
 }
 
 #[tokio::main]
@@ -733,6 +766,7 @@ async fn main() {
         .route("/admin/course/save", post(admin_course_save))
         .route("/admin/course/delete", post(admin_course_delete))
         .route("/admin/assign", get(admin_assign).post(admin_assign_save))
+        .route("/admin/access", get(admin_access).post(admin_access_save))
         .route("/admin/durasi", get(admin_durasi))
         .route("/watch", post(watch))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
