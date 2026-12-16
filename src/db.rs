@@ -96,10 +96,35 @@ impl Db {
                      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                      PRIMARY KEY (email, video_id, week)
                  );
-                 CREATE INDEX IF NOT EXISTS dc_watch_week_idx ON dc_watch(week);"
+                 CREATE INDEX IF NOT EXISTS dc_watch_week_idx ON dc_watch(week);
+                 CREATE TABLE IF NOT EXISTS dc_users (
+                     email TEXT PRIMARY KEY,
+                     pass_hash TEXT NOT NULL,
+                     role TEXT NOT NULL DEFAULT 'user',
+                     active BOOLEAN NOT NULL DEFAULT true,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_courses (
+                     slug TEXT PRIMARY KEY,
+                     title TEXT NOT NULL,
+                     sku TEXT NOT NULL DEFAULT '',
+                     active BOOLEAN NOT NULL DEFAULT true,
+                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 );
+                 CREATE TABLE IF NOT EXISTS dc_user_courses (
+                     email TEXT NOT NULL REFERENCES dc_users(email) ON DELETE CASCADE,
+                     course_slug TEXT NOT NULL REFERENCES dc_courses(slug) ON DELETE CASCADE,
+                     assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                     PRIMARY KEY (email, course_slug)
+                 );"
             )
             .await
             .map_err(|e| format!("DB init: {e}"))
+    }
+
+    pub async fn client_query_allowed(&self) -> Result<Vec<String>, String> {
+        self.client.query("SELECT email FROM dc_allowed_email ORDER BY email",&[])
+            .await.map(|r| r.iter().map(|x|x.get(0)).collect()).map_err(|e|e.to_string())
     }
 
     pub async fn email_allowed(&self, email: &str) -> bool {
@@ -194,6 +219,72 @@ impl Db {
             Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect(),
             Err(_) => vec![],
         }
+    }
+
+    // ---- Users & assignments -------------------------------------------------
+    pub async fn user_get(&self, email: &str) -> Option<(String, String, bool)> {
+        self.client.query_opt(
+            "SELECT pass_hash,role,active FROM dc_users WHERE lower(email)=lower($1)", &[&email]
+        ).await.ok().flatten().map(|r| (r.get(0), r.get(1), r.get(2)))
+    }
+
+    pub async fn user_list(&self) -> Vec<serde_json::Value> {
+        match self.client.query(
+            "SELECT u.email,u.role,u.active,COUNT(uc.course_slug)::bigint
+             FROM dc_users u LEFT JOIN dc_user_courses uc ON uc.email=u.email
+             GROUP BY u.email,u.role,u.active ORDER BY u.email", &[]).await
+        {
+            Ok(rows) => rows.iter().map(|r| serde_json::json!({
+                "email": r.get::<_,String>(0), "role": r.get::<_,String>(1),
+                "active": r.get::<_,bool>(2), "courses": r.get::<_,i64>(3),
+            })).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn user_put(&self, email: &str, hash: &str, role: &str, active: bool) -> Result<(),String> {
+        self.client.execute(
+            "INSERT INTO dc_users(email,pass_hash,role,active) VALUES($1,$2,$3,$4)
+             ON CONFLICT(email) DO UPDATE SET pass_hash=CASE WHEN $2='' THEN dc_users.pass_hash ELSE $2 END,
+             role=EXCLUDED.role,active=EXCLUDED.active",
+            &[&email.to_lowercase(), &hash, &role, &active]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+
+    pub async fn user_del(&self, email: &str) -> Result<(),String> {
+        self.client.execute("DELETE FROM dc_users WHERE lower(email)=lower($1)", &[&email])
+            .await.map(|_|()).map_err(|e|e.to_string())
+    }
+
+    pub async fn assign_list(&self) -> Vec<(String,String)> {
+        match self.client.query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug",&[]).await {
+            Ok(rows)=>rows.iter().map(|r|(r.get(0),r.get(1))).collect(), Err(_)=>vec![],
+        }
+    }
+
+    pub async fn assign_add(&self, email:&str, slug:&str)->Result<(),String>{
+        self.client.execute("INSERT INTO dc_user_courses(email,course_slug) VALUES($1,$2) ON CONFLICT DO NOTHING",
+            &[&email.to_lowercase(),&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn assign_del(&self, email:&str, slug:&str)->Result<(),String>{
+        self.client.execute("DELETE FROM dc_user_courses WHERE lower(email)=lower($1) AND course_slug=$2",
+            &[&email,&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn assigned(&self, email:&str, slug:&str)->bool{
+        self.client.query_opt("SELECT 1 FROM dc_user_courses WHERE lower(email)=lower($1) AND course_slug=$2",
+            &[&email,&slug]).await.ok().flatten().is_some()
+    }
+
+    pub async fn course_meta_all(&self)->Vec<(String,String,String,bool)>{
+        match self.client.query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug",&[]).await {
+            Ok(rows)=>rows.iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3))).collect(), Err(_)=>vec![],
+        }
+    }
+    pub async fn course_meta_put(&self, slug:&str, title:&str, active:bool)->Result<(),String>{
+        self.client.execute("INSERT INTO dc_courses(slug,title,active) VALUES($1,$2,$3) ON CONFLICT(slug) DO UPDATE SET title=EXCLUDED.title,active=EXCLUDED.active,updated_at=now()",
+            &[&slug,&title,&active]).await.map(|_|()).map_err(|e|e.to_string())
+    }
+    pub async fn course_meta_del(&self, slug:&str)->Result<(),String>{
+        self.client.execute("DELETE FROM dc_courses WHERE slug=$1",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
     }
 
     pub async fn cert_put(

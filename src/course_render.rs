@@ -3,7 +3,7 @@
 use crate::course::{Certificate, Course, Lesson, Progress};
 use crate::render::esc;
 
-fn shell(title: &str, body: &str) -> String {
+pub fn render_shell(title: &str, body: &str) -> String {
     let css = r#"
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f7f8fa;color:#2d3436}
 a{color:#2d3436;text-decoration:none}a:hover{color:#b8860b}
@@ -78,14 +78,15 @@ pub fn login_page(next: Option<&str>, error: Option<&str>) -> String {
     let err = error
         .map(|e| format!("<p style='color:#b91c1c'>{}</p>", esc(e)))
         .unwrap_or_default();
-    shell(
+    render_shell(
         "Login Peserta",
         &format!(
             "<h1>Login Peserta</h1>{err}\
-<p class=muted>Masukkan email yang terdaftar. Token akses dikirim lewat tautan campaign.</p>\
+<p class=muted>Masukkan email dan password yang diberikan admin.</p>\
 <div class=card><form method=post action=/login>\
 <input type=hidden name=next value='{next}'>\
 <p><label>Email<br><input type=email name=email required style='width:100%;box-sizing:border-box' autocomplete=email></label></p>\
+<p><label>Password<br><input type=password name=password required style='width:100%;box-sizing:border-box' autocomplete=current-password></label></p>\
 <p><button type=submit>Masuk</button></p></form></div>",
             err = err,
             next = esc(next),
@@ -94,7 +95,7 @@ pub fn login_page(next: Option<&str>, error: Option<&str>) -> String {
 }
 
 pub fn login_done(email: &str) -> String {
-    shell(
+    render_shell(
         "Login Berhasil",
         &format!(
             "<h1>Login berhasil</h1><p>Sesi: <strong>{}</strong></p>\
@@ -120,7 +121,7 @@ pub fn course_list(courses: &[Course], warning: Option<&str>, progress: Option<&
             done=c.lessons.iter().filter(|l| progress.map(|p|p.completed.iter().any(|x|x==&l.id)).unwrap_or(false)).count(),
             who=esc(email), pct=pct, label=label)
     }).collect();
-    shell("My Courses", &format!("<div class=sec><div class=sec-h><h2>My Courses</h2><span class=see>See all →</span></div>\
+    render_shell("My Courses", &format!("<div class=sec><div class=sec-h><h2>My Courses</h2><span class=see>See all →</span></div>\
 <div class=tabs><span class=on>All</span><span>Active</span><span>Completed</span></div><div class=cards>{cards}</div>{note}</div>\
 <div class=sec><div class=sec-h><h2>Home Tasks</h2><span class=see>Lanjutkan belajar →</span></div>\
 <div class=cards><div class=navy><b>Lanjutkan course</b><p style='font-size:12px;opacity:.8'>Selesaikan materi yang sudah dibuka.</p><span style='font-size:11px'>Prioritas: Tinggi</span></div>\
@@ -193,7 +194,7 @@ pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str
     } else {
         "<p class=muted>Belum login? <a href='/login'>Masuk</a> untuk menyimpan progres.</p>".to_string()
     };
-    shell(
+    render_shell(
         &course.title,
         &format!(
             "<h1>{}</h1><p class=muted>Sesi: {}</p>\
@@ -291,7 +292,7 @@ function onYouTubeIframeAPIReady(){
             .replace("__CSRF__", &esc(csrf)).replace("__EMAIL__", &esc(email));
         format!("<h2>Video Materi ({})</h2>{}{}", lesson.videos.len(), items, script)
     };
-    shell(
+    render_shell(
         &lesson.title,
         &format!(
             "<div class=crumb><a href='/courses'>My Courses</a> / <a href='/courses/{slug}'>{course}</a></div>\
@@ -309,7 +310,7 @@ function onYouTubeIframeAPIReady(){
 }
 
 pub fn certificate_page(cert: &Certificate, course_title: &str) -> String {
-    shell(
+    render_shell(
         "Sertifikat",
         &format!(
             "<div class=card><h1>Sertifikat Penyelesaian</h1>\
@@ -352,7 +353,7 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
     } else {
         format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Detik</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
     };
-    shell("Admin — Progres Peserta", &format!(
+    render_shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\

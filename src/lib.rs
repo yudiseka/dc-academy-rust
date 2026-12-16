@@ -3,6 +3,7 @@ pub mod auth;
 pub mod course;
 pub mod course_data;
 pub mod db;
+pub mod admin_render;
 pub mod course_render;
 pub mod data;
 pub mod model;

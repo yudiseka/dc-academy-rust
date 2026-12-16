@@ -27,33 +27,35 @@ impl AuthState {
         self.is_known_email(email).await
     }
 
-    /// Cek akses. Guest boleh lolos hanya jika course tidak punya gate.
-    pub async fn can_access(&self, course: &Course, email: Option<&str>, token: Option<&str>) -> bool {
-        let Some(g) = course.gate.as_ref() else {
-            return true;
-        };
-        match g.kind.as_str() {
-            "token" => match course.token() {
-                Some(expected) => token.map(|t| t == expected).unwrap_or(false),
-                None => false,
-            },
-            "enrolled" => match email {
-                Some(e) => self.enrolled(e).await,
-                None => false,
-            },
+    /// Akses course = HARUS login + user aktif + course aktif + ada assignment.
+    /// Token lama tidak dipakai lagi.
+    pub async fn can_access(&self, _course: &Course, email: Option<&str>, _token: Option<&str>) -> bool {
+        let Some(e) = email else { return false };
+        match self.db.user_get(e).await {
+            Some((_, _, true)) => self.db.assigned(e, &_course.slug).await,
             _ => false,
         }
     }
 
-    /// Login sederhana: email harus terdaftar, sandi tidak disimpan di sini.
-    /// Produksi: verifikasi hash (argon2) + rate limit.
-    pub async fn login(&self, email: &str) -> Option<String> {
-        if !self.is_known_email(email).await {
-            return None;
-        }
+    /// Login dengan email + password. Hash argon2 disimpan di DB.
+    pub async fn login(&self, email: &str, password: &str) -> Option<(String, String)> {
+        use argon2::{Argon2, PasswordHash, PasswordVerifier};
+        let (hash, role, active) = self.db.user_get(email).await?;
+        if !active { return None; }
+        let parsed = PasswordHash::new(&hash).ok()?;
+        Argon2::default().verify_password(password.as_bytes(), &parsed).ok()?;
         let sid = format!("sid-{:016x}", now_nanos());
         self.db.session_put(&sid, &email.to_lowercase()).await.ok()?;
-        Some(sid)
+        Some((sid, role))
+    }
+
+    pub async fn role_of(&self, headers: &HeaderMap) -> Option<String> {
+        let email = self.email_of(headers).await?;
+        self.db.user_get(&email).await.map(|(_, r, _)| r)
+    }
+
+    pub async fn is_admin(&self, headers: &HeaderMap) -> bool {
+        matches!(self.role_of(headers).await.as_deref(), Some("admin"))
     }
 
     pub async fn email_of(&self, headers: &HeaderMap) -> Option<String> {
@@ -86,6 +88,15 @@ impl AuthState {
             .any(|p| p.trim().strip_prefix("dc_sid=") == Some(form_token))
             && self.db.session_email(form_token).await.is_some()
     }
+}
+
+/// Hash password argon2 (never plaintext).
+pub fn hash_password(password: &str) -> Result<String, String> {
+    use argon2::password_hash::{rand_core::OsRng, SaltString};
+    use argon2::{Argon2, PasswordHasher};
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default().hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string()).map_err(|e| e.to_string())
 }
 
 pub fn now_nanos() -> u128 {
