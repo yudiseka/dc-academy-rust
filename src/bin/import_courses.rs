@@ -13,15 +13,41 @@ use std::fs;
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    let path = args.first().expect("usage: import_courses <staging.json> [--apply]").clone();
+    let verify = args.first().map(|s| s == "--verify").unwrap_or(false);
+    let path = args.first().cloned().unwrap_or_default();
     let apply = args.iter().any(|a| a == "--apply");
+
+    let url = env::var("DATABASE_URL").expect("DATABASE_URL");
+    let db = Db::connect(&url).await.expect("connect DB");
+
+    if verify {
+        let rows = db.course_override_all().await;
+        let (mut tv, mut tl, mut bad) = (0usize, 0usize, 0usize);
+        for (slug, _t, _s, lj, _a) in &rows {
+            match serde_json::from_str::<Vec<serde_json::Value>>(lj) {
+                Ok(ls) => {
+                    tl += ls.len();
+                    tv += ls.iter().map(|l| l.get("videos").and_then(|v| v.as_array()).map_or(0, |a| a.len())).sum::<usize>();
+                }
+                Err(_) => { bad += 1; eprintln!("JSON rusak: {slug}"); }
+            }
+        }
+        println!("VERIFY DB: {} course, {} lesson, {} video, {} JSON rusak", rows.len(), tl, tv, bad);
+        for (slug, title, _s, lj, _a) in &rows {
+            if slug.contains("pajak") || slug.contains("sistemasi") {
+                let n = serde_json::from_str::<Vec<serde_json::Value>>(lj)
+                    .map(|ls| ls.iter().map(|l| l.get("videos").and_then(|v| v.as_array()).map_or(0,|a|a.len())).sum::<usize>())
+                    .unwrap_or(0);
+                println!("  {slug} | {title} | {n} video");
+            }
+        }
+        return;
+    }
 
     let raw = fs::read_to_string(&path).expect("baca staging");
     let v: serde_json::Value = serde_json::from_str(&raw).expect("parse staging JSON");
     let courses = v.get("courses").and_then(|c| c.as_array()).expect("courses[]");
 
-    let url = env::var("DATABASE_URL").expect("DATABASE_URL");
-    let db = Db::connect(&url).await.expect("connect DB");
     let deleted: HashSet<String> = db.course_deleted().await;
     let existing: Vec<_> = db.course_override_all().await;
     println!("DB sebelum: {} override, {} tombstone", existing.len(), deleted.len());
