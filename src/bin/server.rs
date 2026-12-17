@@ -1,7 +1,7 @@
 //! Axum server — parallel rewrite, tidak menyentuh produksi.
 //! Data CSV/JSON dibaca saat startup (read-only). Harga tidak diubah.
 //! Auth/progress = DEV-grade (cookie HttpOnly + CSRF, tanpa expiry server-side).
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
@@ -799,10 +799,19 @@ async fn admin_durasi(State(s): State<AppState>, headers: HeaderMap) -> impl Int
 }
 
 /// Tabel progres seluruh peserta dengan filter email + course.
-async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,Vec<String>>>) -> impl IntoResponse {
+async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, RawQuery(raw): RawQuery) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
-    let fe = q.get("emails[]").cloned().unwrap_or_default();
-    let fs = q.get("courses[]").cloned().unwrap_or_default();
+    // Parse manual: serde_urlencoded gagal kalau multi-select cuma kirim 1 nilai (string, bukan sequence).
+    let mut fe: Vec<String> = Vec::new();
+    let mut fs: Vec<String> = Vec::new();
+    if let Some(ref q) = raw {
+        for (k, v) in form_urlencoded::parse(q.as_bytes()) {
+            if !v.is_empty() {
+                if k == "emails[]" { fe.push(v.into_owned()); }
+                else if k == "courses[]" { fs.push(v.into_owned()); }
+            }
+        }
+    }
     Html(admin_progress_page(&session_email(&s,&headers).await,
         &s.db.progress_all().await, &s.catalog.read().await.courses, &fe, &fs)).into_response()
 }
