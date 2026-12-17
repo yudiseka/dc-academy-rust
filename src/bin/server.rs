@@ -11,7 +11,8 @@ use dc_academy_rust::auth::{
 };
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{
-    admin_page, certificate_page, course_list, course_page, lesson_page, login_done, login_page, progress_page,
+    admin_progress_page, admin_user_report_page, certificate_page, course_list, course_page,
+    lesson_page, login_page, progress_page,
 };
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
@@ -797,6 +798,33 @@ async fn admin_durasi(State(s): State<AppState>, headers: HeaderMap) -> impl Int
     Html(dc_academy_rust::course_render::admin_page(&email,&rows,&s.catalog.read().await.courses,&watch)).into_response()
 }
 
+/// Tabel progres seluruh peserta dengan filter email + course.
+async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let fe = q.get("email").cloned().unwrap_or_default();
+    let fs = q.get("course").cloned().unwrap_or_default();
+    Html(admin_progress_page(&session_email(&s,&headers).await,
+        &s.db.progress_all().await, &s.catalog.read().await.courses, &fe, &fs)).into_response()
+}
+
+/// Laporan 1 user: durasi + progress per video pada course yang diaksesnya.
+async fn admin_user_report(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = session_email(&s,&headers).await;
+    let user = q.get("user").cloned().unwrap_or_default();
+    let course = q.get("course").cloned().unwrap_or_default();
+    let progress: dc_academy_rust::course::Progress = if user.is_empty() { Default::default() }
+        else { serde_json::from_value(s.db.progress_get(&user).await).unwrap_or_default() };
+    let watch: Vec<_> = if user.is_empty() { vec![] } else {
+        s.db.watch_all().await.into_iter().filter(|(e,_,_,_)| e.eq_ignore_ascii_case(&user)).collect()
+    };
+    let assigned: Vec<String> = if user.is_empty() { vec![] } else {
+        s.db.assign_list().await.into_iter().filter(|(e,_)| e.eq_ignore_ascii_case(&user)).map(|(_,slug)| slug).collect()
+    };
+    Html(admin_user_report_page(&email, &user, &s.db.user_list().await,
+        &s.catalog.read().await.courses, &assigned, &course, &progress, &watch)).into_response()
+}
+
 async fn watch(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<WatchForm>) -> impl IntoResponse {
     let Some(session_email) = s.auth.email_of(&headers).await else {
         return StatusCode::FORBIDDEN.into_response();
@@ -1010,6 +1038,8 @@ async fn main() {
         .route("/admin/content/save", post(admin_content_save))
         .route("/admin/content/delete", post(admin_content_delete))
         .route("/admin/durasi", get(admin_durasi))
+        .route("/admin/progress", get(admin_progress))
+        .route("/admin/user-report", get(admin_user_report))
         .route("/watch", post(watch))
         .fallback(|| async { (StatusCode::NOT_FOUND, Html(not_found())) })
         .with_state(state);

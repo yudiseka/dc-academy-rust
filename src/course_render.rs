@@ -451,16 +451,6 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
         serde_json::from_value::<crate::course::Progress>(v.clone())
             .map(|p| p.completed.len()).unwrap_or(0)
     }).sum();
-    let table: String = rows.iter().map(|(email, v)| {
-        let p: crate::course::Progress = serde_json::from_value(v.clone()).unwrap_or_default();
-        let cells: String = courses.iter().map(|c| {
-            let n = p.percent(c);
-            let color = if n >= 100 { "#2ecc71" } else if n > 0 { "#ffd86b" } else { "#eef0f2" };
-            format!("<td style='text-align:center'><span style='display:inline-block;min-width:38px;padding:3px 6px;border-radius:7px;background:{color}'>{n}%</span></td>")
-        }).collect();
-        format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(email), cells, p.completed.len())
-    }).collect();
-    let heads: String = courses.iter().map(|c| format!("<th>{}</th>", esc(&c.title))).collect();
     // index youtube_id -> (judul course, judul video)
     let mut vidx: std::collections::HashMap<&str, (&str, &str)> = std::collections::HashMap::new();
     for c in courses {
@@ -473,24 +463,23 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
     let watch_rows: String = watch.iter().map(|(e, w, vid, sec)| {
         let h = sec / 3600; let m = (sec % 3600) / 60;
         let (cname, vname) = vidx.get(vid.as_str()).copied().unwrap_or(("(course tidak ditemukan)", "(video tidak ditemukan)"));
-        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
-            esc(e), esc(w), esc(cname), esc(vname), sec, h*60+m, sec%60)
+        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
+            esc(e), esc(w), esc(cname), esc(vname), h*60+m, sec%60)
     }).collect();
     let watch_table = if watch.is_empty() {
         "<p class=muted>Belum ada durasi tonton tercatat.</p>".to_string()
     } else {
-        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Course</th><th>Video</th><th>Detik</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
+        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
     };
     render_shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
-<div style='margin-bottom:14px'><a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/content'>Kelola Isi Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
+<div style='margin-bottom:14px'><a class=btn href='/admin/progress'>Tabel Progres →</a> <a class=btn href='/admin/user-report'>Report User →</a> <a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/content'>Kelola Isi Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
 <div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\
-<div class=sec><table style='width:100%;border-collapse:collapse;font-size:13px'>\
-<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead><tbody>{table}</tbody></table></div>\
+<div class=sec><p>Tabel progres seluruh peserta dipindah ke <a href='/admin/progress'>halaman Tabel Progres</a> (bisa difilter per email & course).</p></div>\
 <div class=sec><div class=sec-h><h2>Durasi Tonton Video per Minggu</h2><span class=see>Week = Senin UTC</span></div>{watch_table}</div>",
-        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, heads=heads, table=table, watch_table=watch_table), Some(email), true)
+        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, watch_table=watch_table), Some(email), true)
 }
 
 
@@ -509,4 +498,133 @@ pub fn progress_page(courses: &[Course], progress: &Progress, email: &str, is_ad
 <thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Materi</th><th>Progres</th><th>%</th><th>Status</th></tr></thead>
 <tbody>{rows}</tbody></table></div>"##, email=esc(email), rows=rows);
     render_shell("Progres Saya", &body, Some(email), is_admin)
+}
+
+/// Halaman tabel progres seluruh peserta, dengan filter email + course.
+pub fn admin_progress_page(
+    email: &str,
+    rows: &[(String, serde_json::Value)],
+    courses: &[Course],
+    flt_email: &str,
+    flt_slug: &str,
+) -> String {
+    let mut emails: Vec<&str> = rows.iter().map(|(e, _)| e.as_str()).collect();
+    emails.sort(); emails.dedup();
+    let email_opts = std::iter::once("<option value=''>Semua email</option>".to_string())
+        .chain(emails.iter().map(|e| format!("<option value='{}'{}>{}</option>",
+            esc(e), if flt_email == *e { " selected" } else { "" }, esc(e))))
+        .collect::<String>();
+    let course_opts = std::iter::once("<option value=''>Semua course</option>".to_string())
+        .chain(courses.iter().map(|c| format!("<option value='{}'{}>{}</option>",
+            esc(&c.slug), if flt_slug == c.slug { " selected" } else { "" }, esc(&c.title))))
+        .collect::<String>();
+
+    let shown_courses: Vec<&Course> = courses.iter()
+        .filter(|c| flt_slug.is_empty() || c.slug == flt_slug).collect();
+    let heads = shown_courses.iter().map(|c| format!("<th>{}</th>", esc(&c.title))).collect::<String>();
+    let body = rows.iter()
+        .filter(|(e, _)| flt_email.is_empty() || e == flt_email)
+        .map(|(e, v)| {
+            let p: crate::course::Progress = serde_json::from_value(v.clone()).unwrap_or_default();
+            let cells = shown_courses.iter().map(|c| {
+                let n = p.percent(c);
+                let color = if n >= 100 { "#2ecc71" } else if n > 0 { "#ffd86b" } else { "#eef0f2" };
+                format!("<td style='text-align:center'><span style='display:inline-block;min-width:38px;padding:3px 6px;border-radius:7px;background:{color}'>{n}%</span></td>")
+            }).collect::<String>();
+            format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(e), cells, p.completed.len())
+        }).collect::<String>();
+
+    let html = format!(
+        "<div class=sec><div class=sec-h><h2>Tabel Progres Peserta</h2><span class=see>{email}</span></div>\
+<div style='margin-bottom:14px'><a class=btn href='/admin'>← Admin</a> <a class=btn href='/admin/user-report'>Report User →</a></div>\
+<form method=get action='/admin/progress' style='display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px'>\
+<label>Email<br><select name=email style='padding:8px;max-width:320px'>{eo}</select></label>\
+<label>Course<br><select name=course style='padding:8px;max-width:320px'>{co}</select></label>\
+<button class=btn type=submit>Terapkan</button></form>\
+<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'>\
+<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead>\
+<tbody>{body}</tbody></table></div></div>",
+        email=esc(email), eo=email_opts, co=course_opts, heads=heads, body=body);
+    render_shell("Admin — Tabel Progres", &html, Some(email), true)
+}
+
+/// Laporan 1 user: durasi tonton + progress per video pada course yang diaksesnya.
+pub fn admin_user_report_page(
+    email: &str,
+    user_email: &str,
+    user_list: &[serde_json::Value],
+    courses: &[Course],
+    assigned_slugs: &[String],
+    flt_slug: &str,
+    progress: &crate::course::Progress,
+    watch: &[(String, String, String, i64)],
+) -> String {
+    // daftar user (hanya yang punya progress atau user account)
+    let opts = std::iter::once("<option value=''>-- pilih user --</option>".to_string())
+        .chain(user_list.iter().map(|u| {
+            let e = u.get("email").and_then(|x| x.as_str()).unwrap_or("");
+            format!("<option value='{}'{}>{}</option>", esc(e),
+                if user_email == e { " selected" } else { "" }, esc(e))
+        })).collect::<String>();
+
+    // index youtube_id -> judul video (semua course)
+    let mut vidx: std::collections::HashMap<&str, (&str, &str)> = std::collections::HashMap::new();
+    for c in courses { for l in &c.lessons { for v in &l.videos {
+        vidx.entry(&v.youtube_id).or_insert((&c.title, &v.title));
+    }}}
+
+    // tabel durasi (watch sudah difilter user di handler)
+    let wr = watch.iter().map(|(_e, wk, vid, sec)| {
+        let h = sec / 3600; let m = (sec % 3600) / 60;
+        let (cname, vname) = vidx.get(vid.as_str()).copied()
+            .unwrap_or(("(course tidak ditemukan)", "(video tidak ditemukan)"));
+        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
+            esc(wk), esc(cname), esc(vname), h*60+m, sec%60)
+    }).collect::<String>();
+    let watch_table = if watch.is_empty() { "<p class=muted>Belum ada durasi tonton untuk user ini.</p>".to_string() }
+        else { format!("<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table></div>", wr) };
+
+    // course yang dipilih user (intersection assigns & katalog)
+    let my_courses: Vec<&Course> = courses.iter()
+        .filter(|c| assigned_slugs.iter().any(|s| s == &c.slug))
+        .filter(|c| flt_slug.is_empty() || c.slug == flt_slug).collect();
+    let course_opts = std::iter::once("<option value=''>Semua course yg diakses</option>".to_string())
+        .chain(courses.iter().filter(|c| assigned_slugs.iter().any(|s| s == &c.slug))
+            .map(|c| format!("<option value='{}'{}>{}</option>", esc(&c.slug),
+                if flt_slug == c.slug { " selected" } else { "" }, esc(&c.title))))
+        .collect::<String>();
+
+    // video yang ditonton user (youtube_id dari dc_watch)
+    let watched: std::collections::HashSet<&str> = watch.iter().map(|w| w.2.as_str()).collect();
+    let mut vrows = String::new();
+    for c in &my_courses {
+        for l in &c.lessons {
+            for (i, v) in l.videos.iter().enumerate() {
+                let status = if watched.contains(v.youtube_id.as_str()) { "✓ Ditonton" } else { "— Belum" };
+                let skor = v.quiz.as_ref().and_then(|_| {
+                    progress.quiz_scores.get(&format!("{}#{}", l.id, i)).map(|s| format!("{}%", s))
+                }).unwrap_or_else(|| "-".to_string());
+                vrows.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    esc(&c.title), esc(&l.title), esc(&v.title), status, skor));
+            }
+        }
+    }
+    let video_table = if vrows.is_empty() { "<p class=muted>Tidak ada video pada course yang dipilih.</p>".to_string() }
+        else { format!("<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Materi</th><th>Video</th><th>Status Tonton</th><th>Skor Kuis</th></tr></thead><tbody>{}</tbody></table></div>", vrows) };
+
+    let info = if user_email.is_empty() { "Pilih user untuk melihat laporan.".to_string() }
+        else { format!("Laporan: <b>{}</b> · Course diakses: {}", esc(user_email), assigned_slugs.len()) };
+    let html = format!(
+        "<div class=sec><div class=sec-h><h2>Report User</h2><span class=see>{email}</span></div>\
+<div style='margin-bottom:14px'><a class=btn href='/admin'>← Admin</a> <a class=btn href='/admin/progress'>Tabel Progres →</a></div>\
+<form method=get action='/admin/user-report' style='display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px'>\
+<label>User<br><select name=user style='padding:8px;max-width:320px'>{uo}</select></label>\
+<label>Course<br><select name=course style='padding:8px;max-width:320px'>{co}</select></label>\
+<button class=btn type=submit>Tampilkan</button></form><p>{info}</p>\
+<div class=sec><h3>Durasi Tonton Video per Minggu — {user_email}</h3>{watch_table}</div>\
+<div class=sec><h3>Progress per Video</h3>{video_table}</div></div>",
+        email=esc(email), uo=opts, co=course_opts, info=info, user_email=esc(user_email),
+        watch_table=watch_table, video_table=video_table);
+    render_shell("Admin — Report User", &html, Some(email), true)
 }
