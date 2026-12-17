@@ -240,14 +240,14 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
-    /// Agregat detik tonton per email per minggu ISO.
-    pub async fn watch_all(&self) -> Vec<(String, String, i64)> {
+    /// Agregat detik tonton per email per minggu ISO per video (YouTube ID).
+    pub async fn watch_all(&self) -> Vec<(String, String, String, i64)> {
         match self
             .client
-            .query("SELECT email,week,SUM(seconds)::bigint FROM dc_watch GROUP BY email,week ORDER BY week DESC,email", &[])
+            .query("SELECT email,week,video_id,SUM(seconds)::bigint FROM dc_watch GROUP BY email,week,video_id ORDER BY week DESC,email,video_id", &[])
             .await
         {
-            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect(),
+            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))).collect(),
             Err(_) => vec![],
         }
     }

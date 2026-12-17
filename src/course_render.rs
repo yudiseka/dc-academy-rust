@@ -445,7 +445,7 @@ pub fn certificate_page(cert: &Certificate, course_title: &str, email: Option<&s
     )
 }
 
-pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[Course], watch: &[(String, String, i64)]) -> String {
+pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[Course], watch: &[(String, String, String, i64)]) -> String {
     let total_lessons: usize = courses.iter().map(|c| c.total()).sum();
     let done_all: usize = rows.iter().map(|(_, v)| {
         serde_json::from_value::<crate::course::Progress>(v.clone())
@@ -461,15 +461,25 @@ pub fn admin_page(email: &str, rows: &[(String, serde_json::Value)], courses: &[
         format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(email), cells, p.completed.len())
     }).collect();
     let heads: String = courses.iter().map(|c| format!("<th>{}</th>", esc(&c.title))).collect();
-    let watch_rows: String = watch.iter().map(|(e, w, sec)| {
+    // index youtube_id -> (judul course, judul video)
+    let mut vidx: std::collections::HashMap<&str, (&str, &str)> = std::collections::HashMap::new();
+    for c in courses {
+        for l in &c.lessons {
+            for v in &l.videos {
+                vidx.entry(&v.youtube_id).or_insert((&c.title, &v.title));
+            }
+        }
+    }
+    let watch_rows: String = watch.iter().map(|(e, w, vid, sec)| {
         let h = sec / 3600; let m = (sec % 3600) / 60;
-        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
-            esc(e), esc(w), sec, h*60+m, sec%60)
+        let (cname, vname) = vidx.get(vid.as_str()).copied().unwrap_or(("(course tidak ditemukan)", "(video tidak ditemukan)"));
+        format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{} mnt {} dtk</td></tr>",
+            esc(e), esc(w), esc(cname), esc(vname), sec, h*60+m, sec%60)
     }).collect();
     let watch_table = if watch.is_empty() {
         "<p class=muted>Belum ada durasi tonton tercatat.</p>".to_string()
     } else {
-        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Detik</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
+        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Course</th><th>Video</th><th>Detik</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
     };
     render_shell("Admin — Progres Peserta", &format!(
         "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
