@@ -80,6 +80,27 @@ pub struct Course {
 }
 
 impl Course {
+    /// Sidik jari isi course (urutan + id lesson + video). Dipakai supaya
+    /// sertifikat lama otomatis tidak valid saat admin menambah/mengubah video.
+    pub fn fingerprint(&self) -> String {
+        let mut s = String::new();
+        for l in &self.lessons {
+            s.push_str(&l.id);
+            s.push(':');
+            for v in &l.videos {
+                s.push_str(&v.youtube_id);
+                s.push(',');
+            }
+            s.push('|');
+        }
+        // hash stabil (FNV-1a 64-bit) — bukan secret, hanya penanda versi.
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in s.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        format!("{:016x}", h)
+    }
     pub fn lesson(&self, id: &str) -> Option<&Lesson> {
         self.lessons.iter().find(|l| l.id == id)
     }
@@ -108,6 +129,11 @@ pub struct Progress {
     /// sertifikat sudah diterbitkan (saat 100% + semua quiz lulus).
     #[serde(default)]
     pub certificate: Option<Certificate>,
+    /// Sidik jari tiap course saat progres terakhir disinkronkan.
+    /// Progress global (satu user, banyak course) -> fp disimpan per slug.
+    /// Slug yang belum ada = data lama -> dianggap masih relevan.
+    #[serde(default)]
+    pub course_fps: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +144,10 @@ pub struct Certificate {
     pub issued_at: u64,
     /// 8 hex char, turunan deterministik dari course+email (bukan secret).
     pub code: String,
+    /// Sidik jari isi course saat sertifikat diterbitkan. Kosong = lama.
+    /// Sertifikat hanya dianggap valid bila sama dengan fingerprint course saat ini.
+    #[serde(default)]
+    pub course_fp: String,
 }
 
 impl Progress {
@@ -137,6 +167,13 @@ impl Progress {
     pub fn percent(&self, course: &Course) -> u8 {
         if course.total() == 0 {
             return 0;
+        }
+        // Bila course sudah berubah sejak terakhir sinkron, progres lama
+        // tidak dihitung: video baru harus ditonton untuk kembali ke 100%.
+        if let Some(fp) = self.course_fps.get(&course.slug) {
+            if !fp.is_empty() && fp != &course.fingerprint() {
+                return 0;
+            }
         }
         let n = course
             .lessons
@@ -162,6 +199,31 @@ impl Progress {
     pub fn eligible_certificate(&self, course: &Course) -> bool {
         self.percent(course) == 100 && self.quizzes_passed(course)
     }
+    /// Sinkronkan progres dengan isi course terkini.
+    /// - Data lama (course_fp kosong) dicap dengan fingerprint sekarang.
+    /// - Bila course berubah (video baru/diubah), lesson yang selesai dicabut
+    ///   dan sertifikat dibatalkan -> user harus menonton video baru.
+    /// Return true bila ada perubahan yang perlu disimpan.
+    pub fn sync_with_course(&mut self, course: &Course) -> bool {
+        let fp = course.fingerprint();
+        match self.course_fps.get(&course.slug) {
+            None => {
+                self.course_fps.insert(course.slug.clone(), fp);
+                return true; // cap data lama dengan fingerprint saat ini
+            }
+            Some(old) if old == &fp => return false,
+            Some(_) => {}
+        }
+        // Course berubah: buang lesson selesai yang termasuk course ini.
+        let valid: std::collections::HashSet<&str> =
+            course.lessons.iter().map(|l| l.id.as_str()).collect();
+        self.completed.retain(|c| !valid.contains(c.as_str()));
+        self.course_fps.insert(course.slug.clone(), fp);
+        if self.certificate.as_ref().map(|c| c.course_slug == course.slug).unwrap_or(false) {
+            self.certificate = None;
+        }
+        true
+    }
     pub fn is_done(&self, course: &Course) -> bool {
         course.total() > 0 && self.percent(course) == 100
     }
@@ -184,5 +246,55 @@ impl Enrollments {
         }
         self.emails.push(email.to_lowercase());
         true
+    }
+}
+
+#[cfg(test)]
+mod tests_new_video_resets_progress {
+    use super::*;
+
+    fn course_with_video_titles(titles: &[&str]) -> Course {
+        Course {
+            slug: "c".into(), sku: "S".into(), title: "C".into(),
+            lessons: vec![Lesson {
+                id: "l1".into(), title: "L1".into(), kind: LessonKind::Video,
+                order: 1, wp_id: 0, topics: 0, quiz: None,
+                content_html: String::new(), source_url: String::new(),
+                videos: titles.iter().map(|t| Video {
+                    title: (*t).into(), youtube_id: format!("yt-{}", t), quiz: None,
+                }).collect(),
+            }],
+            gate: None,
+        }
+    }
+
+    #[test]
+    fn fingerprint_changes_when_video_added() {
+        let a = course_with_video_titles(&["v1"]);
+        let mut b = course_with_video_titles(&["v1", "v2"]);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        // urutan berubah juga terdeteksi
+        b.lessons[0].videos.reverse();
+        assert_ne!(a.fingerprint(), b.fingerprint());
+    }
+
+    #[test]
+    fn new_video_lowers_percent_and_revokes_certificate() {
+        let a = course_with_video_titles(&["v1"]);
+        let mut p = Progress::default();
+        p.sync_with_course(&a); // progres tersinkron sebelum video ditambah
+        p.complete("l1");
+        assert_eq!(p.percent(&a), 100);
+        p.certificate = Some(crate::auth::make_certificate(&a, "u@example.com"));
+        assert!(p.certificate.is_some());
+
+        // Admin menambah video baru.
+        let b = course_with_video_titles(&["v1", "v2"]);
+        assert!(p.sync_with_course(&b)); // progres di-reset
+        assert!(p.certificate.is_none());
+        assert_eq!(p.percent(&b), 0); // perlu tonton ulang lesson
+
+        p.complete("l1"); // menonton ulang -> penuh lagi
+        assert_eq!(p.percent(&b), 100);
     }
 }

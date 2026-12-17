@@ -296,7 +296,7 @@ impl Db {
         conn.exec_first::<Row, _, _>(
             "SELECT code, issued_at FROM dc_certificates WHERE email=? AND course_slug=? ORDER BY issued_at DESC LIMIT 1",
             (email, slug)).await.ok().flatten().map(|r| serde_json::json!({
-                "code": s(&r,0), "user_email": email, "course_slug": slug, "issued_at": i64v(&r,1),
+                "code": s(&r,0), "user_email": email, "course_slug": slug, "issued_at": i64v(&r,1), "course_fp": "",
             }))
     }
     pub async fn lead_save(&self, name: &str, email: &str, phone: &str, sku: &str, source: &str) -> Result<(), String> {

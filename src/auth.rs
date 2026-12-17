@@ -167,6 +167,7 @@ pub fn make_certificate(course: &Course, email: &str) -> Certificate {
         user_email: email.to_lowercase(),
         issued_at: now_secs(),
         code: cert_code(&course.slug, email),
+        course_fp: course.fingerprint(),
     }
 }
 

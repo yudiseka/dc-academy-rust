@@ -137,7 +137,13 @@ async fn course_detail(
         Some(e) => s.db.progress_get(e).await,
         None => serde_json::Value::Null,
     };
-    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    if let Some(e) = email.as_deref() {
+        if p.sync_with_course(&c) {
+            let data = serde_json::to_value(&p).unwrap();
+            let _ = s.db.progress_put(e, &data).await;
+        }
+    }
     Html(course_page(&c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await)).into_response()
 }
 
@@ -192,7 +198,13 @@ async fn lesson_detail(
         Some(e) => s.db.progress_get(e).await,
         None => serde_json::Value::Null,
     };
-    let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
+    if let Some(e) = email.as_deref() {
+        if p.sync_with_course(&c) {
+            let data = serde_json::to_value(&p).unwrap();
+            let _ = s.db.progress_put(e, &data).await;
+        }
+    }
     Html(lesson_page(&c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await, None))
         .into_response()
 }
@@ -338,7 +350,8 @@ async fn complete(
     let v = s.db.progress_get(&f.email).await;
     let mut p: dc_academy_rust::course::Progress =
         serde_json::from_value(v).unwrap_or_default();
-    let changed = p.complete(&f.lesson_id);
+    let synced = p.sync_with_course(&course);
+    let changed = p.complete(&f.lesson_id) || synced;
     if p.eligible_certificate(&course) && p.certificate.is_none() {
         p.certificate = Some(make_certificate(&course, &f.email));
     }
@@ -443,6 +456,7 @@ async fn quiz(
     let v = s.db.progress_get(&f.email).await;
     let mut p: dc_academy_rust::course::Progress =
         serde_json::from_value(v).unwrap_or_default();
+    p.sync_with_course(&course);
     p.record_quiz(&score_key, score);
     if f.video_idx.is_none() { p.complete(&f.lesson_id); }
     if p.eligible_certificate(&course) && p.certificate.is_none() {
@@ -495,18 +509,37 @@ async fn certificate(
         )
             .into_response();
     };
-    let p: dc_academy_rust::course::Progress = serde_json::from_value(
+    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(
         s.db.progress_get(&email).await,
     ).unwrap_or_default();
-    let cert = match s.db.cert_get(&email, &c.slug).await {
+    // Cabut sertifikat lama bila course berubah (video baru ditambahkan/diubah).
+    let synced = p.sync_with_course(&c);
+    let mut cert_value = s.db.cert_get(&email, &c.slug).await;
+    // Sertifikat dari DB lama tidak punya course_fp -> anggap tidak valid
+    // bila isi course sudah berubah dari saat sertifikat diterbitkan.
+    if let Some(v) = &cert_value {
+        let fp = v.get("course_fp").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if fp != c.fingerprint() || !p.eligible_certificate(&c) {
+            cert_value = None;
+        }
+    }
+    let cert = match cert_value {
         Some(v) => Some(v),
         None if p.eligible_certificate(&c) => {
             let cert = make_certificate(&c, &email);
             let _ = s.db.cert_put(&cert.code, &email, &c.slug, cert.issued_at as i64).await;
+            p.certificate = Some(cert.clone());
             Some(serde_json::to_value(&cert).unwrap())
         }
-        None => None,
+        None => {
+            p.certificate = None;
+            None
+        }
     };
+    if synced || p.certificate.is_none() {
+        let data = serde_json::to_value(&p).unwrap();
+        let _ = s.db.progress_put(&email, &data).await;
+    }
     match cert {
         Some(v) => {
             let cert: dc_academy_rust::course::Certificate =
