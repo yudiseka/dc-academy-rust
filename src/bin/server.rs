@@ -799,10 +799,10 @@ async fn admin_durasi(State(s): State<AppState>, headers: HeaderMap) -> impl Int
 }
 
 /// Tabel progres seluruh peserta dengan filter email + course.
-async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,Vec<String>>>) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
-    let fe = q.get("email").cloned().unwrap_or_default();
-    let fs = q.get("course").cloned().unwrap_or_default();
+    let fe = q.get("emails[]").cloned().unwrap_or_default();
+    let fs = q.get("courses[]").cloned().unwrap_or_default();
     Html(admin_progress_page(&session_email(&s,&headers).await,
         &s.db.progress_all().await, &s.catalog.read().await.courses, &fe, &fs)).into_response()
 }
