@@ -64,6 +64,9 @@ pub struct Lesson {
 pub struct Video {
     pub title: String,
     pub youtube_id: String,
+    /// Kuis yang melekat pada video ini (1 video = 1 kuis).
+    #[serde(default)]
+    pub quiz: Option<Quiz>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,12 +146,18 @@ impl Progress {
         ((n as f64 / course.total() as f64) * 100.0).round() as u8
     }
     pub fn quizzes_passed(&self, course: &Course) -> bool {
-        course.lessons.iter().filter(|l| l.quiz.is_some()).all(|l| {
-            self.quiz_scores
-                .get(&l.id)
-                .map(|s| *s >= l.quiz.as_ref().unwrap().pass_score)
-                .unwrap_or(false)
-        })
+        for l in &course.lessons {
+            if let Some(q) = &l.quiz {
+                if self.quiz_scores.get(&l.id).copied().unwrap_or(0) < q.pass_score { return false; }
+            }
+            for (i, v) in l.videos.iter().enumerate() {
+                if let Some(q) = &v.quiz {
+                    let key = format!("{}#{}", l.id, i);
+                    if self.quiz_scores.get(&key).copied().unwrap_or(0) < q.pass_score { return false; }
+                }
+            }
+        }
+        true
     }
     pub fn eligible_certificate(&self, course: &Course) -> bool {
         self.percent(course) == 100 && self.quizzes_passed(course)

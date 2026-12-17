@@ -288,6 +288,41 @@ pub fn course_page(course: &Course, progress: &Progress, email: &str, csrf: &str
     )
 }
 
+
+/// Form kuis reusable. video_idx=Some(i) => kuis video; None => kuis lesson mandiri.
+fn quiz_form(course: &Course, email: &str, csrf: &str, lesson_id: &str,
+             q: &crate::course::Quiz, score_key: &str, video_idx: Option<usize>,
+             progress: &Progress) -> String {
+    let prev_score = progress.quiz_scores.get(score_key).copied().unwrap_or(0);
+    let qs = q.questions.iter().enumerate().map(|(i, x)| {
+        let opts = x.options.iter().enumerate().map(|(j, o)| format!(
+            "<label style='display:block;margin:4px 0'><input type=radio name=q{} value='{}'> {}</label>",
+            i, j, esc(o))).collect::<String>();
+        format!("<li style='margin-bottom:12px'><b>{}</b>{}</li>", esc(&x.prompt), opts)
+    }).collect::<String>();
+    let guest = email.eq_ignore_ascii_case("guest");
+    let action = if guest {
+        "<p class=muted>Login untuk mengerjakan kuis.</p>".to_string()
+    } else {
+        let vfield = video_idx.map(|i| format!("<input type=hidden name=video_idx value='{}'>", i)).unwrap_or_default();
+        format!(
+            "<form method=post action='/courses/{slug}/quiz'>\
+<input type=hidden name=email value='{email}'>\
+<input type=hidden name=lesson_id value='{lid}'>\
+{vfield}\
+<input type=hidden name=csrf value='{csrf}'>\
+<input type=hidden name=answers id='qa_{key}' value=''>\
+<ol>{qs}</ol><button class=btn type=submit onclick=\"var a=[];for(var i=0;i<{n};i++){{var v=document.querySelector('input[name=q'+i+']:checked');a.push(v?v.value:'-1');}}document.getElementById('qa_{key}').value=a.join(',');return true;\">Kirim Jawaban</button></form>",
+            slug=esc(&course.slug), email=esc(email), lid=esc(lesson_id), vfield=vfield,
+            csrf=esc(csrf), key=score_key.replace('#',"_"), qs=qs, n=q.questions.len())
+    };
+    format!("<div class=card><h2>Kuis{}</h2><p>Nilai lulus: {} · {} soal{}</p>{action}</div>",
+        if video_idx.is_some() { " Video" } else { "" },
+        q.pass_score, q.questions.len(),
+        if prev_score > 0 { format!(" · Nilai kamu: {}%", prev_score) } else { String::new() },
+        action=action)
+}
+
 pub fn lesson_page(
     course: &Course,
     lesson: &Lesson,
@@ -326,34 +361,7 @@ pub fn lesson_page(
         )
     };
     let quiz = match &lesson.quiz {
-        Some(q) => {
-            let prev_score = progress.quiz_scores.get(&lesson.id).copied().unwrap_or(0);
-            let qs = q.questions.iter().enumerate().map(|(i, x)| {
-                let opts = x.options.iter().enumerate().map(|(j, o)| format!(
-                    "<label style='display:block;margin:4px 0'><input type=radio name=q{} value='{}'> {}</label>",
-                    i, j, esc(o))).collect::<String>();
-                format!("<li style='margin-bottom:12px'><b>{}</b>{}</li>", esc(&x.prompt), opts)
-            }).collect::<String>();
-            let guest = email.eq_ignore_ascii_case("guest");
-            let action = if guest {
-                "<p class=muted>Login untuk mengerjakan kuis.</p>".to_string()
-            } else {
-                format!(
-                    "<form method=post action='/courses/{slug}/quiz'>\
-<input type=hidden name=email value='{email}'>\
-<input type=hidden name=lesson_id value='{lid}'>\
-<input type=hidden name=csrf value='{csrf}'>\
-<input type=hidden name=answers id=quiz_answers value=''>\
-<ol>{qs}</ol><button class=btn type=submit onclick=\"var a=[];for(var i=0;i<{n};i++){{var v=document.querySelector('input[name=q'+i+']:checked');a.push(v?v.value:'-1');}}document.getElementById('quiz_answers').value=a.join(',');return true;\">Kirim Jawaban</button></form>",
-                    slug=esc(&course.slug), email=esc(email), lid=esc(&lesson.id),
-                    csrf=esc(csrf), qs=qs, n=q.questions.len())
-            };
-            format!(
-                "<div class=card><h2>Kuis</h2><p>Nilai lulus: {} · {} soal{}</p>{action}</div>",
-                q.pass_score, q.questions.len(),
-                if prev_score > 0 { format!(" · Nilai kamu: {}%", prev_score) } else { String::new() },
-                action=action)
-        },
+        Some(q) => quiz_form(course, email, csrf, &lesson.id, q, &lesson.id, None, progress),
         None => String::new(),
     };
     let nv = lesson.videos.len();
@@ -393,8 +401,10 @@ function onYouTubeIframeAPIReady(){
                 format!("<a href='/courses/{}/lessons/{}'>Materi berikutnya →</a>", esc(&course.slug), esc(&nl.id))
             } else { String::new() },
         );
+        let vquiz = v.quiz.as_ref().map(|q| quiz_form(course, email, csrf, &lesson.id, q,
+            &format!("{}#{}", lesson.id, cur), Some(cur), progress)).unwrap_or_default();
         (
-            format!("<h2>Video Materi</h2><h3>{}</h3><div class=vid><div class=frame><div id='ytp' class='ytbox'></div></div></div>{}", esc(&v.title), script),
+            format!("<h2>Video Materi</h2><h3>{}</h3><div class=vid><div class=frame><div id='ytp' class='ytbox'></div></div></div>{}{}", esc(&v.title), script, vquiz),
             vnav,
         )
     };

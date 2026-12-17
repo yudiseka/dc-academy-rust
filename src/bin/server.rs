@@ -377,6 +377,8 @@ async fn complete(
 struct QuizForm {
     email: String,
     lesson_id: String,
+    #[serde(default)]
+    video_idx: Option<usize>, // Some(i) => kuis melekat pada video ke-i
     answers: String, // "0,1,2"
     csrf: String,
 }
@@ -405,12 +407,16 @@ async fn quiz(
         )
             .into_response();
     };
-    let Some(q) = lesson.quiz.as_ref() else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "lesson bukan quiz"})),
-        )
-            .into_response();
+    // Pilih kuis: per-video (video_idx) bila ada, else kuis lesson mandiri.
+    let (q, score_key): (&dc_academy_rust::course::Quiz, String) = if let Some(i) = f.video_idx {
+        match lesson.videos.get(i).and_then(|v| v.quiz.as_ref()) {
+            Some(q) => (q, format!("{}#{}", f.lesson_id, i)),
+            None => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "video tidak punya kuis"}))).into_response(),
+        }
+    } else if let Some(q) = lesson.quiz.as_ref() {
+        (q, f.lesson_id.clone())
+    } else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "lesson bukan quiz"}))).into_response();
     };
     let picks: Vec<usize> = f
         .answers
@@ -434,8 +440,8 @@ async fn quiz(
     let v = s.db.progress_get(&f.email).await;
     let mut p: dc_academy_rust::course::Progress =
         serde_json::from_value(v).unwrap_or_default();
-    p.record_quiz(&f.lesson_id, score);
-    p.complete(&f.lesson_id);
+    p.record_quiz(&score_key, score);
+    if f.video_idx.is_none() { p.complete(&f.lesson_id); }
     if p.eligible_certificate(&course) && p.certificate.is_none() {
         p.certificate = Some(make_certificate(&course, &f.email));
     }
@@ -617,6 +623,12 @@ async fn admin_quiz_scores(State(s): State<AppState>, headers: HeaderMap) -> imp
         for l in &c.lessons {
             if l.quiz.is_some() {
                 idx.insert(l.id.clone(), (c.slug.clone(), c.title.clone(), l.title.clone()));
+            }
+            for (i, v) in l.videos.iter().enumerate() {
+                if v.quiz.is_some() {
+                    idx.insert(format!("{}#{}", l.id, i),
+                        (c.slug.clone(), c.title.clone(), format!("{} (Kuis Video)", v.title)));
+                }
             }
         }
     }
