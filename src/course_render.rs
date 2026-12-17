@@ -640,8 +640,8 @@ pub fn admin_user_report_page(
         "<div class=sec><div class=sec-h><h2>Report User</h2><span class=see>{email}</span></div>\
 <div style='margin-bottom:14px'><a class=btn href='/admin'>← Admin</a> <a class=btn href='/admin/progress'>Tabel Progres →</a></div>\
 <form method=get action='/admin/user-report' style='display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px'>\
-<label>User<br><select name=user style='padding:8px;max-width:320px'>{uo}</select></label>\
-<label>Course<br><select name=course style='padding:8px;max-width:320px'>{co}</select></label>\
+<label>User<br><select name=user onchange='this.form.submit()' style='padding:8px;max-width:320px'>{uo}</select></label>\
+<label>Course (sesuai akses user dipilih)<br><select name=course style='padding:8px;max-width:320px'>{co}</select></label>\
 <button class=btn type=submit>Tampilkan</button></form>{summary}<p>{info}</p>\
 <div class=sec><h3>Durasi Tonton Video per Minggu — {user_email}</h3>{watch_table}</div>\
 <div class=sec><h3>Progress per Video</h3>{video_table}</div></div>",
