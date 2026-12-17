@@ -1,8 +1,19 @@
 //! Layout dasar + guard. Bukan desain final — fondasi agar halaman cepat (tanpa JS pihak ketiga).
-use crate::model::{Insight, Product, Kind};
+use crate::model::{Insight, Kind, Product};
 
 pub fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
+    // Data course berasal dari WordPress dan mengandung entity literal
+    // seperti "&#038;" / "&amp;". Decode dulu agar tidak tampil sebagai teks.
+    let decoded = s
+        .replace("&#038;", "&")
+        .replace("&#038", "&")
+        .replace("&amp;", "&")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    decoded
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -152,8 +163,11 @@ pub fn not_found() -> String {
 
 /// Halaman pendaftaran internal — tidak mengarah ke domain lain.
 pub fn enroll_page(p: &crate::model::Product, msg: Option<&str>) -> String {
-    let note = msg.map(|m| format!("<p class=muted>{}</p>", esc(m))).unwrap_or_default();
-    let body = format!(r##"<header class="hero"><div class="wrap"><nav><a href="/">Beranda</a><a href="/katalog">Katalog</a><a href="/p/{slug}">← Detail produk</a></nav>
+    let note = msg
+        .map(|m| format!("<p class=muted>{}</p>", esc(m)))
+        .unwrap_or_default();
+    let body = format!(
+        r##"<header class="hero"><div class="wrap"><nav><a href="/">Beranda</a><a href="/katalog">Katalog</a><a href="/p/{slug}">← Detail produk</a></nav>
 <div class="tag">{cat} • DConsulting</div><h1>{name}</h1>
 <p class="price">{price}</p>{note}</div></header>
 <main class="wrap">
@@ -169,10 +183,17 @@ pub fn enroll_page(p: &crate::model::Product, msg: Option<&str>) -> String {
 </form></section>
 <section><h2>Ringkasan</h2><p><b>{full}</b></p><p class=muted>SKU {sku} • {seg}</p></section>
 </main>"##,
-        slug=esc(&p.slug), cat=esc(&p.category), name=esc(&p.name),
-        price=esc(&p.price_label()), note=note, full=esc(&p.full_name),
-        sku=esc(&p.sku), seg=esc(&p.segment));
-    format!(r#"<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{} — DConsulting</title><style>
+        slug = esc(&p.slug),
+        cat = esc(&p.category),
+        name = esc(&p.name),
+        price = esc(&p.price_label()),
+        note = note,
+        full = esc(&p.full_name),
+        sku = esc(&p.sku),
+        seg = esc(&p.segment)
+    );
+    format!(
+        r#"<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{} — DConsulting</title><style>
 body{{margin:0;font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif;color:#0b1f33;background:#f7f9fb}}
 .wrap{{max-width:880px;margin:0 auto;padding:0 20px}}.hero{{background:#0b1f33;color:#fff;padding:28px 0}}
 .hero a{{color:#9fe3c8;margin-right:14px}}.hero h1{{margin:14px 0 6px}}.hero .price{{font-size:24px;color:#ffd35c;font-weight:700}}
@@ -180,7 +201,10 @@ body{{margin:0;font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif;color:
 main{{padding:10px 0 60px}}section{{padding:28px 0;border-bottom:1px solid #e3e9ef}}
 .btn{{display:inline-block;background:#0a7d55;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;border:0;cursor:pointer}}
 label{{font-size:14px}}input{{margin-top:4px}}.muted{{color:#6c757d;font-size:13px}}
-</style></head><body>{body}</body></html>"#, esc(&p.name), body=body)
+</style></head><body>{body}</body></html>"#,
+        esc(&p.name),
+        body = body
+    )
 }
 
 /// Hilangkan placeholder "[ISI: ...]" dari teks yang tampil ke user.
@@ -224,26 +248,34 @@ pub fn sanity(html: &str) -> Result<(), String> {
     }
 }
 
-
 /// Halaman depan (landing) — tema navy + kuning, responsif.
 /// Menu: Home, Dashboard, Login/Logout. Konten harga/program dari data resmi.
 pub fn home_page(products: &[Product], email: Option<&str>) -> String {
-    let logged_in = email.map(|e| !e.is_empty() && e != "guest").unwrap_or(false);
+    let logged_in = email
+        .map(|e| !e.is_empty() && e != "guest")
+        .unwrap_or(false);
     let auth_menu = if logged_in {
         format!("<a href='/logout'>Logout</a>")
     } else {
         format!("<a href='/login'>Login</a>")
     };
-    let active = products.iter().filter(|p| p.status == "active").collect::<Vec<_>>();
+    let active = products
+        .iter()
+        .filter(|p| p.status == "active")
+        .collect::<Vec<_>>();
 
     // Featured course cards (maks 6) — harga dikutip dari sumber, tidak diubah.
-    let cards = active.iter().take(6).map(|p| {
-        let tag = match p.kind {
-            Kind::Course => "Program",
-            Kind::Event => "Event",
-            Kind::Service => "Layanan",
-        };
-        format!(
+    let cards =
+        active
+            .iter()
+            .take(6)
+            .map(|p| {
+                let tag = match p.kind {
+                    Kind::Course => "Program",
+                    Kind::Event => "Event",
+                    Kind::Service => "Layanan",
+                };
+                format!(
             "<article class='ccard'><div class='ctop'><span class='pill'>{tag}</span></div>\
 <div class='cbody'><span class='cat'>{cat}</span><h3>{name}</h3>\
 <div class='cmeta'><span>★ Rating</span><span>◆ {seg}</span></div>\
@@ -251,17 +283,20 @@ pub fn home_page(products: &[Product], email: Option<&str>) -> String {
 <a class='btn cta' href='/p/{slug}'>Lihat Detail →</a></div></article>",
             tag=tag, cat=esc(&p.category), name=esc(&p.name), seg=esc(&p.segment),
             price=esc(&p.price_label()), slug=esc(&p.slug))
-    }).collect::<String>();
+            })
+            .collect::<String>();
 
     // Program/kategori unik dari data.
     let mut cats: Vec<&str> = active.iter().map(|p| p.category.as_str()).collect();
-    cats.sort(); cats.dedup();
+    cats.sort();
+    cats.dedup();
     let programs = cats.iter().take(6).map(|c| {
         format!("<div class='prog'><div class='pico'>◆</div><h4>{}</h4><p>Program dan event pada kategori ini tersedia dengan harga dari sumber resmi.</p></div>", esc(c))
     }).collect::<String>();
 
     let n_prog = active.len();
-    let html = format!(r##"<!doctype html><html lang=id><head><meta charset=utf-8>
+    let html = format!(
+        r##"<!doctype html><html lang=id><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>DC Academy — Home</title>
 <style>
@@ -396,10 +431,13 @@ a{{color:inherit;text-decoration:none}}h1,h2,h3,h4{{line-height:1.2}}
 <div><b>Akun</b><br>{auth_menu}</div>
 </div><div class=wrap style="margin-top:20px;border-top:1px solid rgba(255,255,255,.15);padding-top:16px;font-size:12px">© DConsulting</div></footer>
 </body></html>"##,
-        auth_menu=auth_menu, n_prog=n_prog, n_cat=cats.len(), cards=cards,
-        programs=programs,
-        dash=if logged_in { "/courses" } else { "/login" },
-        dash_label=if logged_in { "Buka Dashboard" } else { "Login" },
+        auth_menu = auth_menu,
+        n_prog = n_prog,
+        n_cat = cats.len(),
+        cards = cards,
+        programs = programs,
+        dash = if logged_in { "/courses" } else { "/login" },
+        dash_label = if logged_in { "Buka Dashboard" } else { "Login" },
     );
     html
 }
