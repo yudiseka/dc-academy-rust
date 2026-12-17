@@ -1,434 +1,307 @@
-//! Postgres store (Neon) — session, progress, sertifikat.
-//! Tidak menyimpan token gate / password. Koneksi dari env DATABASE_URL.
-use postgres_rustls::MakeTlsConnector;
-use rustls::{ClientConfig, RootCertStore};
+//! MySQL Community store — session, progress, sertifikat.
+//! Porting dari Postgres: $n -> ?, JSONB -> JSON, ON CONFLICT -> ON DUPLICATE KEY,
+//! RETURNING -> SELECT terpisah, ::bigint -> CAST(... AS SIGNED).
+use mysql_async::prelude::*;
+use mysql_async::{Pool, Row};
 use serde_json::Value;
-use std::sync::Arc;
-use tokio_postgres::{Client, NoTls};
-use tokio_rustls::TlsConnector;
-use webpki_roots::TLS_SERVER_ROOTS;
 
 #[derive(Clone)]
 pub struct Db {
-    client: Arc<Client>,
+    pool: Pool,
+}
+
+fn s(row: &Row, i: usize) -> String { row.get::<String, usize>(i).unwrap_or_default() }
+fn i32v(row: &Row, i: usize) -> i32 { row.get::<i32, usize>(i).unwrap_or(0) }
+fn i64v(row: &Row, i: usize) -> i64 {
+    row.get::<i64, usize>(i)
+        .or_else(|| row.get::<i32, usize>(i).map(|v| v as i64))
+        .unwrap_or(0)
+}
+fn boolv(row: &Row, i: usize) -> bool {
+    row.get::<i8, usize>(i).unwrap_or(0) != 0 || row.get::<bool, usize>(i).unwrap_or(false)
+}
+fn jsonv(row: &Row, i: usize) -> Value {
+    let raw: String = row.get::<String, usize>(i).unwrap_or_else(|| "{}".into());
+    serde_json::from_str(&raw)
+        .unwrap_or_else(|_| serde_json::json!({"completed": [], "quiz_scores": {}}))
 }
 
 impl Db {
-    /// url diformat ulang: buang channel_binding (tidak didukung driver ini).
-    fn clean_url(url: &str) -> String {
-        url.split('&')
-            .filter(|p| !p.starts_with("channel_binding="))
-            .collect::<Vec<_>>()
-            .join("&")
-    }
-
     pub async fn connect(url: &str) -> Result<Self, String> {
-        let url = Self::clean_url(url);
-        let mut roots = RootCertStore::empty();
-        roots.extend(TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let tls = TlsConnector::from(Arc::new(cfg));
-        let connector = MakeTlsConnector::new(tls);
-        let (client, connection) = tokio_postgres::connect(&url, connector)
-            .await
-            .map_err(|e| format!("DB connect: {e}"))?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                tracing::warn!("DB connection closed: {e}");
-            }
-        });
-        let db = Self {
-            client: Arc::new(client),
-        };
+        let opts = mysql_async::Opts::from_url(url).map_err(|e| format!("DB url: {e}"))?;
+        let pool = Pool::new(opts);
+        let mut conn = pool.get_conn().await.map_err(|e| format!("DB connect: {e}"))?;
+        conn.query_drop("SELECT 1").await.map_err(|e| format!("DB ping: {e}"))?;
+        drop(conn);
+        let db = Self { pool };
         db.init().await?;
         Ok(db)
     }
-
-    /// Fallback tanpa TLS (hanya untuk local test, bukan produksi).
-    pub async fn connect_insecure(url: &str) -> Result<Self, String> {
-        let (client, connection) = tokio_postgres::connect(url, NoTls)
-            .await
-            .map_err(|e| format!("DB connect: {e}"))?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                tracing::warn!("DB connection closed: {e}");
-            }
-        });
-        let db = Self {
-            client: Arc::new(client),
-        };
-        db.init().await?;
-        Ok(db)
-    }
+    pub async fn connect_insecure(url: &str) -> Result<Self, String> { Self::connect(url).await }
 
     async fn init(&self) -> Result<(), String> {
-        self.client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS dc_sessions (
-                     sid TEXT PRIMARY KEY,
-                     email TEXT NOT NULL,
-                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_progress (
-                     email TEXT PRIMARY KEY,
-                     data JSONB NOT NULL,
-                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_certificates (
-                     code TEXT PRIMARY KEY,
-                     email TEXT NOT NULL,
-                     course_slug TEXT NOT NULL,
-                     issued_at BIGINT NOT NULL
-                 );
-                 CREATE INDEX IF NOT EXISTS dc_cert_email_idx
-                     ON dc_certificates(email, course_slug);
-                 CREATE TABLE IF NOT EXISTS dc_allowed_email (
-                     email TEXT PRIMARY KEY,
-                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_watch (
-                     email TEXT NOT NULL,
-                     video_id TEXT NOT NULL,
-                     week TEXT NOT NULL,
-                     seconds INTEGER NOT NULL DEFAULT 0,
-                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                     PRIMARY KEY (email, video_id, week)
-                 );
-                 CREATE INDEX IF NOT EXISTS dc_watch_week_idx ON dc_watch(week);
-                 CREATE TABLE IF NOT EXISTS dc_users (
-                     email TEXT PRIMARY KEY,
-                     pass_hash TEXT NOT NULL,
-                     role TEXT NOT NULL DEFAULT 'user',
-                     active BOOLEAN NOT NULL DEFAULT true,
-                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_courses (
-                     slug TEXT PRIMARY KEY,
-                     title TEXT NOT NULL,
-                     sku TEXT NOT NULL DEFAULT '',
-                     active BOOLEAN NOT NULL DEFAULT true,
-                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_user_courses (
-                     email TEXT NOT NULL REFERENCES dc_users(email) ON DELETE CASCADE,
-                     course_slug TEXT NOT NULL REFERENCES dc_courses(slug) ON DELETE CASCADE,
-                     assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                     PRIMARY KEY (email, course_slug)
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_course_deleted (
-                     slug TEXT PRIMARY KEY,
-                     deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_leads (
-                     id BIGSERIAL PRIMARY KEY,
-                     name TEXT NOT NULL,
-                     email TEXT NOT NULL,
-                     phone TEXT NOT NULL DEFAULT '',
-                     product_sku TEXT NOT NULL,
-                     source TEXT NOT NULL DEFAULT '',
-                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_course_override (
-                     slug TEXT PRIMARY KEY,
-                     title TEXT NOT NULL,
-                     sku TEXT NOT NULL DEFAULT '',
-                     lessons_json TEXT NOT NULL DEFAULT '[]',
-                     active BOOLEAN NOT NULL DEFAULT true,
-                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );
-                 CREATE TABLE IF NOT EXISTS dc_login_attempt (
-                     email TEXT PRIMARY KEY,
-                     fails INTEGER NOT NULL DEFAULT 0,
-                     locked_until BIGINT NOT NULL DEFAULT 0,
-                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                 );"
-            )
-            .await
-            .map_err(|e| format!("DB init: {e}"))
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        for stmt in [
+            "CREATE TABLE IF NOT EXISTS dc_sessions (sid VARCHAR(255) PRIMARY KEY, email VARCHAR(255) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_progress (email VARCHAR(255) PRIMARY KEY, data JSON NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_certificates (code VARCHAR(255) PRIMARY KEY, email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, issued_at BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_allowed_email (email VARCHAR(255) PRIMARY KEY, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_watch (email VARCHAR(255) NOT NULL, video_id VARCHAR(255) NOT NULL, week VARCHAR(32) NOT NULL, seconds INT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (email, video_id, week)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_users (email VARCHAR(255) PRIMARY KEY, pass_hash TEXT NOT NULL, role VARCHAR(32) NOT NULL DEFAULT 'user', active TINYINT(1) NOT NULL DEFAULT 1, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_courses (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_user_courses (email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (email, course_slug), FOREIGN KEY (email) REFERENCES dc_users(email) ON DELETE CASCADE, FOREIGN KEY (course_slug) REFERENCES dc_courses(slug) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_course_deleted (slug VARCHAR(255) PRIMARY KEY, deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_leads (id BIGINT AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL, email VARCHAR(255) NOT NULL, phone VARCHAR(32) NOT NULL DEFAULT '', product_sku VARCHAR(64) NOT NULL, source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_course_override (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', lessons_json MEDIUMTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_login_attempt (email VARCHAR(255) PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        ] {
+            conn.query_drop(stmt).await.map_err(|e| format!("DB init: {e}"))?;
+        }
+        for (tbl, idx, cols) in [
+            ("dc_certificates", "dc_cert_email_idx", "(email, course_slug)"),
+            ("dc_watch", "dc_watch_week_idx", "(week)"),
+        ] {
+            let q = format!("SELECT COUNT(1) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{tbl}' AND INDEX_NAME='{idx}'");
+            let n: u64 = conn.query_first(q).await.ok().flatten().unwrap_or(0);
+            if n == 0 {
+                conn.query_drop(format!("CREATE INDEX {idx} ON {tbl}{cols}"))
+                    .await.map_err(|e| format!("DB index: {e}"))?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn client_query_allowed(&self) -> Result<Vec<String>, String> {
-        self.client.query("SELECT email FROM dc_allowed_email ORDER BY email",&[])
-            .await.map(|r| r.iter().map(|x|x.get(0)).collect()).map_err(|e|e.to_string())
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.query("SELECT email FROM dc_allowed_email ORDER BY email")
+            .await.map(|rows: Vec<Row>| rows.iter().map(|r| s(r, 0)).collect())
+            .map_err(|e| e.to_string())
     }
 
     pub async fn email_allowed(&self, email: &str) -> bool {
-        self.client
-            .query_opt(
-                "SELECT 1 FROM dc_allowed_email WHERE lower(email)=lower($1)",
-                &[&email],
-            )
-            .await
-            .ok()
-            .flatten()
-            .is_some()
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return false };
+        conn.exec_first::<u8, _, _>(
+            "SELECT 1 FROM dc_allowed_email WHERE lower(email)=lower(?)", (email,)
+        ).await.ok().flatten().is_some()
     }
 
     pub async fn session_put(&self, sid: &str, email: &str) -> Result<(), String> {
-        self.client
-            .execute(
-                "INSERT INTO dc_sessions(sid,email) VALUES($1,$2)
-                 ON CONFLICT(sid) DO UPDATE SET email=EXCLUDED.email, created_at=now()",
-                &[&sid, &email],
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_sessions(sid,email) VALUES(?,?) ON DUPLICATE KEY UPDATE email=VALUES(email), created_at=CURRENT_TIMESTAMP",
+            (sid, email)).await.map_err(|e| e.to_string())
     }
-
     pub async fn session_delete(&self, sid: &str) {
-        let _ = self.client.execute("DELETE FROM dc_sessions WHERE sid=$1", &[&sid]).await;
+        if let Ok(mut conn) = self.pool.get_conn().await {
+            let _ = conn.exec_drop("DELETE FROM dc_sessions WHERE sid=?", (sid,)).await;
+        }
     }
-
     pub async fn session_email(&self, sid: &str) -> Option<String> {
-        self.client
-            .query_opt("SELECT email FROM dc_sessions WHERE sid=$1", &[&sid])
-            .await
-            .ok()
-            .flatten()
-            .map(|r| r.get(0))
+        let mut conn = self.pool.get_conn().await.ok()?;
+        conn.exec_first("SELECT email FROM dc_sessions WHERE sid=?", (sid,)).await.ok().flatten()
     }
 
     pub async fn progress_get(&self, email: &str) -> Value {
-        match self
-            .client
-            .query_opt("SELECT data FROM dc_progress WHERE email=$1", &[&email])
-            .await
-        {
-            Ok(Some(r)) => r.get(0),
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return serde_json::json!({"completed": [], "quiz_scores": {}}),
+        };
+        match conn.exec_first::<Row, _, _>("SELECT data FROM dc_progress WHERE email=?", (email,)).await {
+            Ok(Some(r)) => jsonv(&r, 0),
             _ => serde_json::json!({"completed": [], "quiz_scores": {}}),
         }
     }
-
     pub async fn progress_put(&self, email: &str, data: &Value) -> Result<(), String> {
-        self.client
-            .execute(
-                "INSERT INTO dc_progress(email,data) VALUES($1,$2)
-                 ON CONFLICT(email) DO UPDATE SET data=EXCLUDED.data, updated_at=now()",
-                &[&email, data],
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let raw = data.to_string();
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_progress(email,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data), updated_at=CURRENT_TIMESTAMP",
+            (email, raw)).await.map_err(|e| e.to_string())
     }
-
     pub async fn progress_all(&self) -> Vec<(String, Value)> {
-        match self
-            .client
-            .query("SELECT email,data FROM dc_progress", &[])
-            .await
-        {
-            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1))).collect(),
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email,data FROM dc_progress").await {
+            Ok(rows) => rows.iter().map(|r| (s(r, 0), jsonv(r, 1))).collect(),
             Err(_) => vec![],
         }
     }
 
-    /// Tambah durasi tonton (detik) untuk video/minggu tertentu. `delta` dibatasi 0..60
-    /// agar tidak ada lonjakan karena tab background / manipulasi client.
     pub async fn watch_add(&self, email: &str, video_id: &str, week: &str, delta: i32) -> Result<(), String> {
         let d = delta.clamp(0, 60);
-        self.client
-            .execute(
-                "INSERT INTO dc_watch(email,video_id,week,seconds) VALUES($1,$2,$3,$4)
-                 ON CONFLICT(email,video_id,week) DO UPDATE SET seconds=LEAST(dc_watch.seconds+$4,604800), updated_at=now()",
-                &[&email, &video_id, &week, &d],
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_watch(email,video_id,week,seconds) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE seconds=LEAST(seconds+VALUES(seconds),604800), updated_at=CURRENT_TIMESTAMP",
+            (email, video_id, week, d)).await.map_err(|e| e.to_string())
     }
-
-    /// Agregat detik tonton per email per minggu ISO per video (YouTube ID).
     pub async fn watch_all(&self) -> Vec<(String, String, String, i64)> {
-        match self
-            .client
-            .query("SELECT email,week,video_id,SUM(seconds)::bigint FROM dc_watch GROUP BY email,week,video_id ORDER BY week DESC,email,video_id", &[])
-            .await
-        {
-            Ok(rows) => rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))).collect(),
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email,week,video_id,CAST(SUM(seconds) AS SIGNED) FROM dc_watch GROUP BY email,week,video_id ORDER BY week DESC,email,video_id").await {
+            Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3))).collect(),
+            Err(_) => vec![],
+        }
+    }
+    pub async fn watch_by_filter(&self, emails: Option<&[String]>, courses: Option<&[String]>) -> Vec<(String, String, String, i64)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut sql = String::from("SELECT email,week,video_id,CAST(SUM(seconds) AS SIGNED) FROM dc_watch WHERE 1=1");
+        let mut params: Vec<String> = Vec::new();
+        if let Some(es) = emails { if !es.is_empty() {
+            sql.push_str(&format!(" AND email IN ({})", vec!["?"; es.len()].join(",")));
+            params.extend(es.iter().cloned());
+        }}
+        if let Some(cs) = courses { if !cs.is_empty() {
+            sql.push_str(&format!(" AND video_id IN ({})", vec!["?"; cs.len()].join(",")));
+            params.extend(cs.iter().cloned());
+        }}
+        sql.push_str(" GROUP BY email,week,video_id ORDER BY week DESC,email,video_id");
+        match conn.exec::<Row, _, _>(&sql, params).await {
+            Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3))).collect(),
             Err(_) => vec![],
         }
     }
 
     // ---- Users & assignments -------------------------------------------------
     pub async fn user_get(&self, email: &str) -> Option<(String, String, bool)> {
-        self.client.query_opt(
-            "SELECT pass_hash,role,active FROM dc_users WHERE lower(email)=lower($1)", &[&email]
-        ).await.ok().flatten().map(|r| (r.get(0), r.get(1), r.get(2)))
+        let mut conn = self.pool.get_conn().await.ok()?;
+        conn.exec_first::<Row, _, _>(
+            "SELECT pass_hash,role,active FROM dc_users WHERE lower(email)=lower(?)", (email,)
+        ).await.ok().flatten().map(|r| (s(&r, 0), s(&r, 1), boolv(&r, 2)))
     }
-
     pub async fn user_list(&self) -> Vec<serde_json::Value> {
-        match self.client.query(
-            "SELECT u.email,u.role,u.active,COUNT(uc.course_slug)::bigint
-             FROM dc_users u LEFT JOIN dc_user_courses uc ON uc.email=u.email
-             GROUP BY u.email,u.role,u.active ORDER BY u.email", &[]).await
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query(
+            "SELECT u.email,u.role,u.active,CAST(COUNT(uc.course_slug) AS SIGNED) FROM dc_users u LEFT JOIN dc_user_courses uc ON uc.email=u.email GROUP BY u.email,u.role,u.active ORDER BY u.email").await
         {
             Ok(rows) => rows.iter().map(|r| serde_json::json!({
-                "email": r.get::<_,String>(0), "role": r.get::<_,String>(1),
-                "active": r.get::<_,bool>(2), "courses": r.get::<_,i64>(3),
+                "email": s(r, 0), "role": s(r, 1), "active": boolv(r, 2), "courses": i64v(r, 3),
             })).collect(),
             Err(_) => vec![],
         }
     }
-
-    /// Rate limit login. Return (fails, locked_until_unix).
     pub async fn login_attempt_get(&self, email: &str) -> (i32, i64) {
-        self.client.query_opt(
-            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=$1",
-            &[&email.to_lowercase()]).await.ok().flatten()
-            .map(|r| (r.get::<_,i32>(0), r.get::<_,i64>(1)))
-            .unwrap_or((0,0))
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (0, 0) };
+        conn.exec_first::<Row, _, _>(
+            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?", (email.to_lowercase(),)
+        ).await.ok().flatten().map(|r| (i32v(&r, 0), i64v(&r, 1))).unwrap_or((0, 0))
     }
-    /// Catat gagal; jika <=5 kembalikan sisa percobaan, otherwise locked.
     pub async fn login_attempt_fail(&self, email: &str, limit: i32, lock_secs: i64) -> (i32, i64) {
         let now = crate::auth::now_secs() as i64;
-        self.client.query_opt(
-            "INSERT INTO dc_login_attempt(email,fails,locked_until,updated_at)
-             VALUES($1,1,0,now())
-             ON CONFLICT(email) DO UPDATE SET
-               fails=CASE WHEN dc_login_attempt.locked_until>$2
-                          THEN dc_login_attempt.fails ELSE dc_login_attempt.fails+1 END,
-               locked_until=CASE WHEN dc_login_attempt.fails+1>=$3
-                          THEN $2+$4 ELSE 0 END,
-               updated_at=now()
-             RETURNING fails,locked_until",
-            &[&email.to_lowercase(), &now, &limit, &lock_secs]).await.ok().flatten()
-            .map(|r| (r.get::<_,i32>(0), r.get::<_,i64>(1)))
-            .unwrap_or((limit, now+lock_secs))
+        let em = email.to_lowercase();
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (limit, now + lock_secs) };
+        let upsert = "INSERT INTO dc_login_attempt(email,fails,locked_until,updated_at) VALUES(?,1,0,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE fails=CASE WHEN locked_until>? THEN fails ELSE fails+1 END, locked_until=CASE WHEN fails+1>=? THEN ?+? ELSE 0 END, updated_at=CURRENT_TIMESTAMP";
+        let _ = conn.exec_drop(upsert, (em.clone(), now, limit, now, lock_secs)).await;
+        conn.exec_first::<Row, _, _>(
+            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?", (em,)
+        ).await.ok().flatten().map(|r| (i32v(&r, 0), i64v(&r, 1))).unwrap_or((limit, now + lock_secs))
     }
     pub async fn login_attempt_reset(&self, email: &str) {
-        let _ = self.client.execute(
-            "DELETE FROM dc_login_attempt WHERE email=$1", &[&email.to_lowercase()]).await;
+        if let Ok(mut conn) = self.pool.get_conn().await {
+            let _ = conn.exec_drop("DELETE FROM dc_login_attempt WHERE email=?", (email.to_lowercase(),)).await;
+        }
+    }
+    pub async fn user_put(&self, email: &str, hash: &str, role: &str, active: bool) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_users(email,pass_hash,role,active) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE pass_hash=CASE WHEN ?='' THEN pass_hash ELSE ? END, role=VALUES(role),active=VALUES(active)",
+            (email.to_lowercase(), hash, role, active as i8, hash, hash)).await.map_err(|e| e.to_string())
+    }
+    pub async fn user_del(&self, email: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_users WHERE lower(email)=lower(?)", (email,)).await.map_err(|e| e.to_string())
     }
 
-    pub async fn user_put(&self, email: &str, hash: &str, role: &str, active: bool) -> Result<(),String> {
-        self.client.execute(
-            "INSERT INTO dc_users(email,pass_hash,role,active) VALUES($1,$2,$3,$4)
-             ON CONFLICT(email) DO UPDATE SET pass_hash=CASE WHEN $2='' THEN dc_users.pass_hash ELSE $2 END,
-             role=EXCLUDED.role,active=EXCLUDED.active",
-            &[&email.to_lowercase(), &hash, &role, &active]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-
-    pub async fn user_del(&self, email: &str) -> Result<(),String> {
-        self.client.execute("DELETE FROM dc_users WHERE lower(email)=lower($1)", &[&email])
-            .await.map(|_|()).map_err(|e|e.to_string())
-    }
-
-    /// Semua override course (slug,title,sku,lessons_json,active).
-    pub async fn course_override_all(&self) -> Vec<(String,String,String,String,bool)> {
-        match self.client.query(
-            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override ORDER BY slug", &[]).await
-        {
-            Ok(rows) => rows.iter().map(|r| (r.get(0),r.get(1),r.get(2),r.get(3),r.get(4))).collect(),
+    pub async fn course_override_all(&self) -> Vec<(String, String, String, String, bool)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT slug,title,sku,lessons_json,active FROM dc_course_override ORDER BY slug").await {
+            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1),s(r,2),s(r,3),boolv(r,4))).collect(),
             Err(_) => vec![],
         }
     }
-    pub async fn course_override_get(&self, slug: &str) -> Option<(String,String,String,String,bool)> {
-        self.client.query_opt(
-            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override WHERE slug=$1", &[&slug]).await
-            .ok().flatten().map(|r| (r.get(0),r.get(1),r.get(2),r.get(3),r.get(4)))
+    pub async fn course_override_get(&self, slug: &str) -> Option<(String, String, String, String, bool)> {
+        let mut conn = self.pool.get_conn().await.ok()?;
+        conn.exec_first::<Row, _, _>(
+            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override WHERE slug=?", (slug,)
+        ).await.ok().flatten().map(|r| (s(&r,0),s(&r,1),s(&r,2),s(&r,3),boolv(&r,4)))
     }
-    pub async fn course_override_put(&self, slug: &str, title: &str, sku: &str, lessons_json: &str, active: bool) -> Result<(),String> {
-        self.client.execute(
-            "INSERT INTO dc_course_override(slug,title,sku,lessons_json,active) VALUES($1,$2,$3,$4,$5)
-             ON CONFLICT(slug) DO UPDATE SET title=EXCLUDED.title,sku=EXCLUDED.sku,
-             lessons_json=EXCLUDED.lessons_json,active=EXCLUDED.active,updated_at=now()",
-            &[&slug,&title,&sku,&lessons_json,&active]).await.map(|_|()).map_err(|e|e.to_string())
+    pub async fn course_override_put(&self, slug: &str, title: &str, sku: &str, lessons_json: &str, active: bool) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_course_override(slug,title,sku,lessons_json,active) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),sku=VALUES(sku),lessons_json=VALUES(lessons_json),active=VALUES(active),updated_at=CURRENT_TIMESTAMP",
+            (slug, title, sku, lessons_json, active as i8)).await.map_err(|e| e.to_string())
     }
-    pub async fn course_override_del(&self, slug: &str) -> Result<(),String> {
-        self.client.execute("DELETE FROM dc_course_override WHERE slug=$1", &[&slug])
-            .await.map(|_|()).map_err(|e|e.to_string())
+    pub async fn course_override_del(&self, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_course_override WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
     }
 
-    pub async fn assign_list(&self) -> Vec<(String,String)> {
-        match self.client.query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug",&[]).await {
-            Ok(rows)=>rows.iter().map(|r|(r.get(0),r.get(1))).collect(), Err(_)=>vec![],
+    pub async fn assign_list(&self) -> Vec<(String, String)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug").await {
+            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1))).collect(), Err(_) => vec![],
+        }
+    }
+    pub async fn assign_add(&self, email: &str, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("INSERT IGNORE INTO dc_user_courses(email,course_slug) VALUES(?,?)",
+            (email.to_lowercase(), slug)).await.map_err(|e| e.to_string())
+    }
+    pub async fn assign_del(&self, email: &str, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?",
+            (email, slug)).await.map_err(|e| e.to_string())
+    }
+    pub async fn assigned(&self, email: &str, slug: &str) -> bool {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return false };
+        conn.exec_first::<u8, _, _>(
+            "SELECT 1 FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?", (email, slug)
+        ).await.ok().flatten().is_some()
+    }
+
+    pub async fn course_meta_all(&self) -> Vec<(String, String, String, bool)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug").await {
+            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1),s(r,2),boolv(r,3))).collect(), Err(_) => vec![],
+        }
+    }
+    pub async fn course_meta_put(&self, slug: &str, title: &str, active: bool) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("INSERT INTO dc_courses(slug,title,active) VALUES(?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),active=VALUES(active),updated_at=CURRENT_TIMESTAMP",
+            (slug, title, active as i8)).await.map_err(|e| e.to_string())
+    }
+    pub async fn course_meta_del(&self, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_courses WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
+    }
+    pub async fn course_tombstone(&self, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("INSERT IGNORE INTO dc_course_deleted(slug) VALUES(?)", (slug,)).await.map_err(|e| e.to_string())
+    }
+    pub async fn course_untombstone(&self, slug: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_course_deleted WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
+    }
+    pub async fn course_deleted(&self) -> std::collections::HashSet<String> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return std::collections::HashSet::new() };
+        match conn.query("SELECT slug FROM dc_course_deleted").await {
+            Ok(rows) => rows.iter().map(|r| s(r,0)).collect(), Err(_) => std::collections::HashSet::new(),
         }
     }
 
-    pub async fn assign_add(&self, email:&str, slug:&str)->Result<(),String>{
-        self.client.execute("INSERT INTO dc_user_courses(email,course_slug) VALUES($1,$2) ON CONFLICT DO NOTHING",
-            &[&email.to_lowercase(),&slug]).await.map(|_|()).map_err(|e|e.to_string())
+    pub async fn cert_put(&self, code: &str, email: &str, slug: &str, issued: i64) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("INSERT IGNORE INTO dc_certificates(code,email,course_slug,issued_at) VALUES(?,?,?,?)",
+            (code, email, slug, issued)).await.map_err(|e| e.to_string())
     }
-    pub async fn assign_del(&self, email:&str, slug:&str)->Result<(),String>{
-        self.client.execute("DELETE FROM dc_user_courses WHERE lower(email)=lower($1) AND course_slug=$2",
-            &[&email,&slug]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-    pub async fn assigned(&self, email:&str, slug:&str)->bool{
-        self.client.query_opt("SELECT 1 FROM dc_user_courses WHERE lower(email)=lower($1) AND course_slug=$2",
-            &[&email,&slug]).await.ok().flatten().is_some()
-    }
-
-    pub async fn course_meta_all(&self)->Vec<(String,String,String,bool)>{
-        match self.client.query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug",&[]).await {
-            Ok(rows)=>rows.iter().map(|r|(r.get(0),r.get(1),r.get(2),r.get(3))).collect(), Err(_)=>vec![],
-        }
-    }
-    pub async fn course_meta_put(&self, slug:&str, title:&str, active:bool)->Result<(),String>{
-        self.client.execute("INSERT INTO dc_courses(slug,title,active) VALUES($1,$2,$3) ON CONFLICT(slug) DO UPDATE SET title=EXCLUDED.title,active=EXCLUDED.active,updated_at=now()",
-            &[&slug,&title,&active]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-    pub async fn course_meta_del(&self, slug:&str)->Result<(),String>{
-        self.client.execute("DELETE FROM dc_courses WHERE slug=$1",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-    /// Tandai course sebagai dihapus permanen (jangan muncul lagi setelah restart).
-    pub async fn course_tombstone(&self, slug:&str)->Result<(),String>{
-        self.client.execute("INSERT INTO dc_course_deleted(slug) VALUES($1) ON CONFLICT DO NOTHING",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-    pub async fn course_untombstone(&self, slug:&str)->Result<(),String>{
-        self.client.execute("DELETE FROM dc_course_deleted WHERE slug=$1",&[&slug]).await.map(|_|()).map_err(|e|e.to_string())
-    }
-    pub async fn course_deleted(&self)->std::collections::HashSet<String>{
-        match self.client.query("SELECT slug FROM dc_course_deleted",&[]).await {
-            Ok(rows)=>rows.iter().map(|r|r.get(0)).collect(), Err(_)=>std::collections::HashSet::new(),
-        }
-    }
-
-    pub async fn cert_put(
-        &self,
-        code: &str,
-        email: &str,
-        slug: &str,
-        issued: i64,
-    ) -> Result<(), String> {
-        self.client
-            .execute(
-                "INSERT INTO dc_certificates(code,email,course_slug,issued_at)
-                 VALUES($1,$2,$3,$4) ON CONFLICT(code) DO NOTHING",
-                &[&code, &email, &slug, &issued],
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
     pub async fn cert_get(&self, email: &str, slug: &str) -> Option<Value> {
-        self.client
-            .query_opt(
-                "SELECT code, issued_at FROM dc_certificates
-                 WHERE email=$1 AND course_slug=$2 ORDER BY issued_at DESC LIMIT 1",
-                &[&email, &slug],
-            )
-            .await
-            .ok()
-            .flatten()
-            .map(|r| {
-                serde_json::json!({
-                    "code": r.get::<_, String>(0),
-                    "user_email": email,
-                    "course_slug": slug,
-                    "issued_at": r.get::<_, i64>(1),
-                })
-            })
+        let mut conn = self.pool.get_conn().await.ok()?;
+        conn.exec_first::<Row, _, _>(
+            "SELECT code, issued_at FROM dc_certificates WHERE email=? AND course_slug=? ORDER BY issued_at DESC LIMIT 1",
+            (email, slug)).await.ok().flatten().map(|r| serde_json::json!({
+                "code": s(&r,0), "user_email": email, "course_slug": slug, "issued_at": i64v(&r,1),
+            }))
     }
-    /// Simpan lead pendaftaran internal (website berdiri sendiri).
     pub async fn lead_save(&self, name: &str, email: &str, phone: &str, sku: &str, source: &str) -> Result<(), String> {
-        self.client.execute(
-            "INSERT INTO dc_leads (name,email,phone,product_sku,source) VALUES ($1,$2,$3,$4,$5)",
-            &[&name, &email, &phone, &sku, &source],
-        ).await.map(|_| ()).map_err(|e| e.to_string())
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("INSERT INTO dc_leads (name,email,phone,product_sku,source) VALUES (?,?,?,?,?)",
+            (name, email, phone, sku, source)).await.map_err(|e| e.to_string())
     }
-
 }
