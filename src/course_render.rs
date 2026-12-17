@@ -47,7 +47,37 @@ button,.btn{background:#ffd86b;color:#1a1a2e;border:0;border-radius:10px;padding
 input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
 .done{color:#2ecc71;font-weight:800}.muted{color:#6c757d}
 .navy{background:#1a1a2e;color:#fff;border-radius:14px;padding:15px}.yellow{background:#ffd86b;color:#1a1a2e;border-radius:14px;padding:15px}
-@media(max-width:1050px){.app{grid-template-columns:1fr}.side,.right{display:none}}
+.mobbar{display:none}
+.overlay{display:none}
+/* ===== Responsive ===== */
+@media(max-width:1050px){
+  .app{grid-template-columns:1fr;gap:14px;padding:12px}
+  .mobbar{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:10px 12px;box-shadow:0 6px 20px rgba(20,30,50,.05);margin-bottom:12px;position:sticky;top:0;z-index:30}
+  .mobtn{border:0;background:#1a1a2e;color:#fff;width:40px;height:40px;border-radius:10px;font-size:19px;cursor:pointer;display:grid;place-items:center;flex:none}
+  .mobbar .logo{margin:0;font-size:17px}
+  .side{position:fixed;top:0;left:-290px;bottom:0;width:270px;max-width:85vw;z-index:60;border-radius:0 16px 16px 0;transition:left .25s ease;overflow-y:auto}
+  .side.open{left:0}
+  .overlay.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50}
+  .right{flex-direction:row;flex-wrap:wrap;gap:12px}
+  .right>*{flex:1 1 220px}
+  .search{display:none}
+  .top h1{font-size:22px}
+}
+@media(max-width:640px){
+  .app{padding:8px;gap:10px}
+  .top{flex-wrap:wrap;gap:8px}
+  .top h1{font-size:20px}
+  .cards{grid-template-columns:1fr}
+  .right{flex-direction:column}
+  .card{padding:13px}
+  .lesson-body{padding:12px;font-size:14px}
+  .tabs{flex-wrap:wrap}
+  .sec{padding:14px;overflow-x:auto}
+  .navi,.crumb,.lesson-body{overflow-wrap:anywhere}
+  .mobbar .logo{font-size:15px}
+  button,.btn{min-height:40px}
+  input{font-size:16px}
+}
 "#;
     let admin_link = if is_admin {
         "<a href=\"/admin\"><span class=ic>⚙</span> Admin</a>\n".to_string()
@@ -79,8 +109,16 @@ input{padding:9px;border:1px solid #dfe3e6;border-radius:9px;font-size:14px}
 </div>"#;
     format!(
         "<!doctype html><html lang=id><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{}</title><style>{}</style></head>\
-<body><div class=app>{}{}<div class=main><div class=top><div><h1>{}</h1><p>Mari belajar sesuatu yang baru hari ini!</p></div>\
-<div class=search>🔍 <input placeholder='Cari course, materi...'></div><div class=bell>🔔</div></div>{}</div>{}</div></body></html>",
+<body>\
+<div class=mobbar><button class=mobtn onclick='dcMenu()' aria-label='Buka menu'>☰</button><span class=logo><i>✏️</i> DC ACADEMY</span></div>\
+<div class=app>{}{}<div class=main><div class=top><div><h1>{}</h1><p>Mari belajar sesuatu yang baru hari ini!</p></div>\
+<div class=search>🔍 <input placeholder='Cari course, materi...'></div><div class=bell>🔔</div></div>{}</div>{}</div>\
+<div class=overlay onclick='dcMenu()'></div>\
+<script>
+function dcMenu(){{var s=document.querySelector('.side'),o=document.querySelector('.overlay');s.classList.toggle('open');o.classList.toggle('show');}}
+document.querySelectorAll('.side a').forEach(function(a){{a.addEventListener('click',function(){{
+  var s=document.querySelector('.side'),o=document.querySelector('.overlay');s.classList.remove('open');o.classList.remove('show');}});}});
+</script></body></html>",
         esc(title), css, menu, "", greet, body, right.replace("{user_label}", &user_label)
     )
 }
