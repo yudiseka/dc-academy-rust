@@ -17,7 +17,7 @@ use dc_academy_rust::course_render::{
 use dc_academy_rust::data::{load_insights, load_products};
 use dc_academy_rust::model::Lead;
 use dc_academy_rust::db::Db;
-use dc_academy_rust::render::{catalog, enroll_page, not_found, product_page, sanity};
+use dc_academy_rust::render::{enroll_page, not_found, product_page, sanity};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -36,8 +36,10 @@ async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
 }
 
-async fn index(State(s): State<AppState>) -> Html<String> {
-    Html(catalog(&s.products))
+async fn index(State(s): State<AppState>, headers: HeaderMap) -> Html<String> {
+    let email = session_email(&s, &headers).await;
+    let e = if email.is_empty() { None } else { Some(email.as_str()) };
+    Html(dc_academy_rust::render::home_page(&s.products, e))
 }
 
 async fn product(State(s): State<AppState>, Path(slug): Path<String>) -> impl IntoResponse {
