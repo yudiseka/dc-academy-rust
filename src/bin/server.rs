@@ -1013,7 +1013,7 @@ async fn main() {
     };
     let app = Router::new()
         .route("/healthz", get(health))
-        .route("/", get(courses))
+        .route("/", get(index))
         .route("/katalog", get(courses))
         .route("/p/{slug}", get(product))
         .route("/daftar/{slug}", get(enroll))
