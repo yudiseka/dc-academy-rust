@@ -56,7 +56,12 @@ pub fn users_page(users: &[serde_json::Value], msg: Option<&str>, email: &str) -
 
 pub fn user_edit(email: &str, role: &str, active: bool, is_new: bool) -> String {
     let sel_admin = if role == "admin" { " selected" } else { "" };
-    let sel_user = if role != "admin" { " selected" } else { "" };
+    let sel_internal = if role == "internal" { " selected" } else { "" };
+    let sel_user = if role != "admin" && role != "internal" {
+        " selected"
+    } else {
+        ""
+    };
     let chk = if active { " checked" } else { "" };
     let email_field = if is_new {
         "<div class=formrow><label>Email<input type=email name=email required></label></div>"
@@ -75,9 +80,9 @@ pub fn user_edit(email: &str, role: &str, active: bool, is_new: bool) -> String 
     let inner = format!(
         "{email_field}\
 <div class=formrow><label>{pass_label}<input type=password name=password></label></div>\
-<div class=formrow><label>Role<select name=role><option value=admin{sel_admin}>admin</option><option value=user{sel_user}>user</option></select></label></div>\
+<div class=formrow><label>Role<select name=role><option value=admin{sel_admin}>admin</option><option value=internal{sel_internal}>internal</option><option value=user{sel_user}>user</option></select></label></div>\
 <div class=formrow><label><input type=checkbox name=active value=1{chk}> Aktif</label></div>",
-        email_field = email_field, pass_label = pass_label, sel_admin = sel_admin, sel_user = sel_user, chk = chk
+        email_field = email_field, pass_label = pass_label, sel_admin = sel_admin, sel_internal = sel_internal, sel_user = sel_user, chk = chk
     );
     form(
         if is_new { "User Baru" } else { "Edit User" },
@@ -87,39 +92,46 @@ pub fn user_edit(email: &str, role: &str, active: bool, is_new: bool) -> String 
 }
 
 pub fn courses_page(
-    courses: &[(String, String, String, bool)],
+    courses: &[(String, String, String, bool, String)],
     assigns: &[(String, String)],
     msg: Option<&str>,
     email: &str,
 ) -> String {
-    let rows: String = courses.iter().map(|(slug, title, _sku, active)| {
+    let rows: String = courses.iter().map(|(slug, title, _sku, active, audience)| {
+        let aud = if audience.eq_ignore_ascii_case("internal") { "Internal" } else { "Academy" };
         let n = assigns.iter().filter(|(_, s)| s == slug).count();
-        format!("<tr><td>{slug}</td><td>{title}</td><td>{st}</td><td class=num>{n}</td>\
+        format!("<tr><td>{slug}</td><td>{title}</td><td>{aud}</td><td>{st}</td><td class=num>{n}</td>\
 <td><div class=actions><a class='btn-sm' href='/admin/course/edit?slug={slug}'>edit</a>\
 <a class='btn-sm' href='/admin/assign?slug={slug}'>assignment</a>\
 <form class=inline-form method=post action='/admin/course/delete'><input type=hidden name=slug value='{slug}'>\
 <button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus course ini?')\">hapus</button></form></div></td></tr>",
-            slug = esc(slug), title = esc(title), st = crate::design::status_label(*active), n = n)
+            slug = esc(slug), title = esc(title), aud = aud, st = crate::design::status_label(*active), n = n)
     }).collect();
     let body = format!(
         "{subnav}{note}\
 <div class=sec><div class=sec-h><h2>Kelola Course</h2></div>\
 <div class=table-wrap><table class=tbl><thead>\
-<tr><th>Slug</th><th>Judul</th><th>Status</th><th class=num>Di-assign</th><th>Aksi</th></tr></thead>\
+<tr><th>Slug</th><th>Judul</th><th>Audience</th><th>Status</th><th class=num>Di-assign</th><th>Aksi</th></tr></thead>\
 <tbody>{rows}</tbody></table></div></div>",
         subnav = crate::design::admin_subnav("courses"), note = note(msg), rows = rows
     );
     shell_admin("Admin — Course", &body, email)
 }
 
-pub fn course_edit(slug: &str, title: &str, active: bool, email: &str) -> String {
+pub fn course_edit(slug: &str, title: &str, active: bool, audience: &str, email: &str) -> String {
     let chk = if active { " checked" } else { "" };
+    let is_internal = audience.eq_ignore_ascii_case("internal");
+    let sel_internal = if is_internal { " selected" } else { "" };
+    let sel_academy = if !is_internal { " selected" } else { "" };
     let inner = format!(
         "<div class=formrow><label>Slug<input name=slug value='{slug}' required></label></div>\
 <div class=formrow><label>Judul<input name=title value='{title}' required></label></div>\
+<div class=formrow><label>Audience<select name=audience><option value=Academy{sel_academy}>Academy — semua user</option><option value=Internal{sel_internal}>Internal — admin &amp; internal</option></select></label></div>\
 <div class=formrow><label><input type=checkbox name=active value=1{chk}> Aktif</label></div>",
         slug = esc(slug),
         title = esc(title),
+        sel_academy = sel_academy,
+        sel_internal = sel_internal,
         chk = chk
     );
     let body = format!(

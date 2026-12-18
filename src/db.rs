@@ -59,7 +59,9 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_allowed_email (email VARCHAR(255) PRIMARY KEY, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_watch (email VARCHAR(255) NOT NULL, video_id VARCHAR(255) NOT NULL, week VARCHAR(32) NOT NULL, seconds INT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (email, video_id, week)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_users (email VARCHAR(255) PRIMARY KEY, pass_hash TEXT NOT NULL, role VARCHAR(32) NOT NULL DEFAULT 'user', active TINYINT(1) NOT NULL DEFAULT 1, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS dc_courses (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_courses (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', active TINYINT(1) NOT NULL DEFAULT 1, audience VARCHAR(16) NOT NULL DEFAULT 'Academy', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            // Migrasi audience: ALTER dijalankan terpisah via SQL (MySQL 8 tidak
+            // mendukung ADD COLUMN IF NOT EXISTS). Kolom sudah ada di DB dev.
             "CREATE TABLE IF NOT EXISTS dc_user_courses (email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (email, course_slug), FOREIGN KEY (email) REFERENCES dc_users(email) ON DELETE CASCADE, FOREIGN KEY (course_slug) REFERENCES dc_courses(slug) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_deleted (slug VARCHAR(255) PRIMARY KEY, deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_leads (id BIGINT AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL, email VARCHAR(255) NOT NULL, phone VARCHAR(32) NOT NULL DEFAULT '', product_sku VARCHAR(64) NOT NULL, source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -415,18 +417,18 @@ impl Db {
         .is_some()
     }
 
-    pub async fn course_meta_all(&self) -> Vec<(String, String, String, bool)> {
+    pub async fn course_meta_all(&self) -> Vec<(String, String, String, bool, String)> {
         let mut conn = match self.pool.get_conn().await {
             Ok(c) => c,
             Err(_) => return vec![],
         };
         match conn
-            .query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug")
+            .query("SELECT slug,title,sku,active,audience FROM dc_courses ORDER BY slug")
             .await
         {
             Ok(rows) => rows
                 .iter()
-                .map(|r| (s(r, 0), s(r, 1), s(r, 2), boolv(r, 3)))
+                .map(|r| (s(r, 0), s(r, 1), s(r, 2), boolv(r, 3), s(r, 4)))
                 .collect(),
             Err(_) => vec![],
         }
@@ -443,7 +445,7 @@ impl Db {
             .query(format!(
                 "SELECT c.slug,c.title,c.sku,COUNT(u.email) AS n \
              FROM dc_courses c JOIN dc_user_courses u ON u.course_slug=c.slug \
-             WHERE c.active=1 GROUP BY c.slug,c.title,c.sku \
+             WHERE c.active=1 AND c.audience='Academy' GROUP BY c.slug,c.title,c.sku \
              ORDER BY n DESC,c.slug LIMIT {}",
                 limit
             ))
@@ -463,9 +465,41 @@ impl Db {
         title: &str,
         active: bool,
     ) -> Result<(), String> {
+        // Default Academy — menjaga caller lama (import/seed) tetap aman.
+        self.course_meta_put_audience(slug, title, active, "Academy")
+            .await
+    }
+
+    pub async fn course_meta_put_audience(
+        &self,
+        slug: &str,
+        title: &str,
+        active: bool,
+        audience: &str,
+    ) -> Result<(), String> {
+        let audience = if audience.eq_ignore_ascii_case("internal") {
+            "Internal"
+        } else {
+            "Academy"
+        };
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("INSERT INTO dc_courses(slug,title,active) VALUES(?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),active=VALUES(active),updated_at=CURRENT_TIMESTAMP",
-            (slug, title, active as i8)).await.map_err(|e| e.to_string())
+        conn.exec_drop("INSERT INTO dc_courses(slug,title,active,audience) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),active=VALUES(active),audience=VALUES(audience),updated_at=CURRENT_TIMESTAMP",
+            (slug, title, active as i8, audience)).await.map_err(|e| e.to_string())
+    }
+
+    /// Audience sebuah course. Default Academy bila baris tidak ditemukan.
+    pub async fn course_audience(&self, slug: &str) -> String {
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return "Academy".into(),
+        };
+        match conn
+            .exec_first::<String, _, _>("SELECT audience FROM dc_courses WHERE slug=?", (slug,))
+            .await
+        {
+            Ok(Some(a)) if a.eq_ignore_ascii_case("internal") => "Internal".into(),
+            _ => "Academy".into(),
+        }
     }
     pub async fn course_meta_del(&self, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;

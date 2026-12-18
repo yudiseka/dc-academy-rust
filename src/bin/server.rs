@@ -86,6 +86,8 @@ async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> 
         .await
         .unwrap_or_else(|| "guest".to_string());
     let is_admin = s.auth.is_admin(&headers).await;
+    let role = s.auth.role_of(&headers).await.unwrap_or_default();
+    let is_internal = role.eq_ignore_ascii_case("internal");
     let assigned: Vec<String> = if email != "guest" && !is_admin {
         s.db.assign_list()
             .await
@@ -109,7 +111,16 @@ async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> 
                 .find(|m| m.0 == c.slug)
                 .map(|m| m.3)
                 .unwrap_or(true);
-            active && (is_admin || email == "guest" || assigned.iter().any(|a| a == &c.slug))
+            let audience = meta
+                .iter()
+                .find(|m| m.0 == c.slug)
+                .map(|m| m.4.as_str())
+                .unwrap_or("Academy");
+            // Course Internal hanya untuk admin & internal.
+            let audience_ok = is_admin || is_internal || !audience.eq_ignore_ascii_case("internal");
+            active
+                && audience_ok
+                && (is_admin || email == "guest" || assigned.iter().any(|a| a == &c.slug))
         })
         .cloned()
         .collect();
@@ -938,10 +949,10 @@ async fn admin_user_save(
     if !email.contains('@') || email.len() > 200 {
         return (StatusCode::BAD_REQUEST, Html("email invalid".to_string())).into_response();
     }
-    let role = if f.get("role").map(|r| r == "admin").unwrap_or(false) {
-        "admin"
-    } else {
-        "user"
+    let role = match f.get("role").map(|r| r.as_str()) {
+        Some("admin") => "admin",
+        Some("internal") => "internal",
+        _ => "user",
     };
     let active = f.get("active").is_some();
     let hash = match f.get("password") {
@@ -1023,11 +1034,20 @@ async fn admin_course_edit(
             .await
             .into_iter()
             .find(|c| c.0 == slug)
-            .unwrap_or_else(|| (slug.clone(), slug.clone(), String::new(), true));
+            .unwrap_or_else(|| {
+                (
+                    slug.clone(),
+                    slug.clone(),
+                    String::new(),
+                    true,
+                    "Academy".into(),
+                )
+            });
     Html(dc_academy_rust::admin_render::course_edit(
         &meta.0,
         &meta.1,
         meta.3,
+        &meta.4,
         &session_email(&s, &headers).await,
     ))
     .into_response()
@@ -1043,8 +1063,16 @@ async fn admin_course_save(
     let slug = f.get("slug").cloned().unwrap_or_default();
     let title = f.get("title").cloned().unwrap_or_default();
     let active = f.get("active").is_some();
+    let audience = f
+        .get("audience")
+        .cloned()
+        .unwrap_or_else(|| "Academy".into());
     let _ = s.db.course_untombstone(&slug).await;
-    match s.db.course_meta_put(&slug, &title, active).await {
+    match s
+        .db
+        .course_meta_put_audience(&slug, &title, active, &audience)
+        .await
+    {
         Ok(_) => {
             if let Some(c) = s
                 .catalog

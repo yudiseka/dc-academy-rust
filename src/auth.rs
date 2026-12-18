@@ -27,39 +27,65 @@ impl AuthState {
         self.is_known_email(email).await
     }
 
-    /// Akses course = HARUS login + user aktif + course aktif + ada assignment.
+    /// Akses course = HARUS login + user aktif + course aktif + assignment.
+    /// Aturan audience:
+    /// - admin: boleh semua course ( Academy + Internal ).
+    /// - user internal: boleh Academy + Internal.
+    /// - user biasa / guest: hanya Academy.
     /// Token lama tidak dipakai lagi.
-    pub async fn can_access(&self, _course: &Course, email: Option<&str>, _token: Option<&str>) -> bool {
+    pub async fn can_access(
+        &self,
+        _course: &Course,
+        email: Option<&str>,
+        _token: Option<&str>,
+    ) -> bool {
         let Some(e) = email else { return false };
-        match self.db.user_get(e).await {
-            // Admin boleh melihat/menguji semua course (termasuk yang baru dibuat).
-            Some((_, role, true)) if role.eq_ignore_ascii_case("admin") => true,
-            Some((_, _, true)) => self.db.assigned(e, &_course.slug).await,
-            _ => false,
+        let Some((_, role, true)) = self.db.user_get(e).await else {
+            return false;
+        };
+        let is_admin = role.eq_ignore_ascii_case("admin");
+        let is_internal = role.eq_ignore_ascii_case("internal");
+        if is_admin {
+            return true;
         }
+        // Course Internal hanya untuk admin & internal.
+        if self.db.course_audience(&_course.slug).await == "Internal" && !is_internal {
+            return false;
+        }
+        self.db.assigned(e, &_course.slug).await
     }
 
     /// Login dengan email + password. Hash argon2 disimpan di DB.
     /// Rate limit: 5 gagal -> lock 15 menit per email.
-    pub async fn login(&self, email: &str, password: &str) -> Result<Option<(String, String)>, String> {
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<Option<(String, String)>, String> {
         use argon2::{Argon2, PasswordHash, PasswordVerifier};
         let email = email.trim().to_lowercase();
         let now = now_secs() as i64;
         let (fails, locked_until) = self.db.login_attempt_get(&email).await;
         if locked_until > now {
             let sisa = (locked_until - now).max(1);
-            return Err(format!("Terlalu banyak percobaan. Coba lagi dalam {} detik.", sisa));
+            return Err(format!(
+                "Terlalu banyak percobaan. Coba lagi dalam {} detik.",
+                sisa
+            ));
         }
         if fails >= 5 {
             // lock kedaluwarsa: bersihkan counter lama
             self.db.login_attempt_reset(&email).await;
         }
         let ok = match self.db.user_get(&email).await {
-            Some((hash, _, true)) => {
-                PasswordHash::new(&hash).ok()
-                    .and_then(|p| Argon2::default().verify_password(password.as_bytes(), &p).ok())
-                    .is_some()
-            }
+            Some((hash, _, true)) => PasswordHash::new(&hash)
+                .ok()
+                .and_then(|p| {
+                    Argon2::default()
+                        .verify_password(password.as_bytes(), &p)
+                        .ok()
+                })
+                .is_some(),
             _ => false,
         };
         if !ok {
@@ -70,7 +96,12 @@ impl AuthState {
             return Ok(None);
         }
         self.db.login_attempt_reset(&email).await;
-        let role = self.db.user_get(&email).await.map(|(_,r,_)| r).unwrap_or_default();
+        let role = self
+            .db
+            .user_get(&email)
+            .await
+            .map(|(_, r, _)| r)
+            .unwrap_or_default();
         let sid = format!("sid-{:016x}", now_nanos());
         self.db.session_put(&sid, &email).await.map_err(|e| e)?;
         Ok(Some((sid, role)))
@@ -80,8 +111,13 @@ impl AuthState {
     pub async fn verify_password(&self, email: &str, password: &str) -> bool {
         use argon2::{Argon2, PasswordHash, PasswordVerifier};
         match self.db.user_get(&email.trim().to_lowercase()).await {
-            Some((hash, _, true)) => PasswordHash::new(&hash).ok()
-                .and_then(|p| Argon2::default().verify_password(password.as_bytes(), &p).ok())
+            Some((hash, _, true)) => PasswordHash::new(&hash)
+                .ok()
+                .and_then(|p| {
+                    Argon2::default()
+                        .verify_password(password.as_bytes(), &p)
+                        .ok()
+                })
                 .is_some(),
             _ => false,
         }
@@ -133,8 +169,10 @@ pub fn hash_password(password: &str) -> Result<String, String> {
     use argon2::password_hash::{rand_core::OsRng, SaltString};
     use argon2::{Argon2, PasswordHasher};
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default().hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string()).map_err(|e| e.to_string())
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| e.to_string())
 }
 
 pub fn now_nanos() -> u128 {
