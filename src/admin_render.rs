@@ -401,32 +401,11 @@ pub fn crm_page(
         let (ls, ts) = labels.get(em).cloned().unwrap_or_default();
         let lb: String = ls.iter().map(|x| format!("<span class='badge info'>{}</span>", esc(x))).collect();
         let tb: String = ts.iter().map(|x| format!("<span class='badge ok'>{}</span>", esc(x))).collect();
-        let list_opts: String = lists.iter().map(|(id, name, _)| {
-            format!("<option value='{id}'>{name}</option>", id = id, name = esc(name))
-        }).collect();
-        let tag_opts: String = tags.iter().map(|(id, name, _)| {
-            format!("<option value='{id}'>{name}</option>", id = id, name = esc(name))
-        }).collect();
-        let group_opts = format!(
-            "<form class=inline-form method=post action='/admin/crm/link'>\
-<input type=hidden name=email value='{em}'><input type=hidden name=kind value=list>\
-<select name=id class=btn-sm>{opts}</select>\
-<select name=act class=btn-sm><option value=add>masuk</option><option value=del>keluar</option></select>\
-<button class=btn-sm type=submit>→</button></form>",
-            em = esc(em), opts = list_opts);
-        let tag_opts = format!(
-            "<form class=inline-form method=post action='/admin/crm/link'>\
-<input type=hidden name=email value='{em}'><input type=hidden name=kind value=tag>\
-<select name=id class=btn-sm>{opts}</select>\
-<select name=act class=btn-sm><option value=add>tag</option><option value=del>hapus</option></select>\
-<button class=btn-sm type=submit>→</button></form>",
-            em = esc(em), opts = tag_opts);
         format!("<tr><td><b>{em}</b><div class=small>{nm}</div></td><td>{ph}<div class=small>{src}</div></td>\
-<td>{lb}{tb}</td><td><div class=actions>{group_opts}{tag_opts}<a class='btn-sm' href='/admin/crm/contact?email={em}'>edit</a>\
+<td>{lb}{tb}</td><td><div class=actions><a class='btn-sm' href='/admin/crm/contact?email={em}'>edit</a>\
 <form class=inline-form method=post action='/admin/crm/contact/delete'><input type=hidden name=email value='{em}'>\
 <button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus kontak ini?')\">hapus</button></form></div></td></tr>",
-            em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src), lb = lb, tb = tb,
-            group_opts = group_opts, tag_opts = tag_opts)
+            em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src), lb = lb, tb = tb)
     }).collect();
 
     let pages = ((total.max(1) + per_page - 1) / per_page).max(1);
@@ -487,11 +466,47 @@ pub fn crm_page(
 }
 
 /// Form edit satu kontak (dipakai saat klik "edit" dari tabel).
-pub fn crm_contact_edit(contact: &serde_json::Value, email: &str) -> String {
+/// Segmentasi (list/tag) dikelola di sini agar tabel tetap ringkas.
+pub fn crm_contact_edit(
+    contact: &serde_json::Value,
+    email: &str,
+    lists: &[(i64, String, i64)],
+    tags: &[(i64, String, i64)],
+    cur_lists: &[String],
+    cur_tags: &[String],
+) -> String {
     let em = contact["email"].as_str().unwrap_or("");
     let nm = contact["name"].as_str().unwrap_or("");
     let ph = contact["phone"].as_str().unwrap_or("");
     let src = contact["source"].as_str().unwrap_or("");
+    fn seg_ui(
+        kind: &str,
+        title: &str,
+        groups: &[(i64, String, i64)],
+        current: &[String],
+        em: &str,
+        add_label: &str,
+        del_label: &str,
+    ) -> String {
+        let items: String = groups.iter().map(|(id, name, _)| {
+            let has = current.iter().any(|x| x == name);
+            let (act, txt, cls) = if has {
+                ("del", del_label, "btn-outline-danger")
+            } else {
+                ("add", add_label, "btn-sm")
+            };
+            format!("<form class=inline-form method=post action='/admin/crm/link'>\
+<input type=hidden name=email value='{em}'><input type=hidden name=kind value='{kind}'>\
+<input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'>\
+<button class='{cls}' type=submit>{txt} {name}</button></form>",
+                em = esc(em), kind = kind, id = id, act = act, cls = cls,
+                txt = txt, name = esc(name))
+        }).collect();
+        format!("<div class=card><h3>{title}</h3><div class=actions>{items}</div></div>",
+            title = title, items = items)
+    }
+    let list_ui = seg_ui("list", "List", lists, cur_lists, em, "masuk", "keluar");
+    let tag_ui = seg_ui("tag", "Tag", tags, cur_tags, em, "tag", "hapus");
     let body = format!(
         "{sub}<div class=pagehead><div><span class=tag>CRM Email</span><h1>Ubah Kontak</h1></div></div>\
 <div class=formcard><form method=post action='/admin/crm/contact'>\
@@ -500,8 +515,11 @@ pub fn crm_contact_edit(contact: &serde_json::Value, email: &str) -> String {
 <div class=field><label>Nama</label><input name=name value='{nm}'></div>\
 <div class=field><label>No. HP</label><input name=phone value='{ph}'></div>\
 <div class=field><label>Sumber</label><input name=source value='{src}'></div>\
-<div class=actions><button class=btn type=submit>Simpan</button> <a class='ghost' href='/admin/crm'>Batal</a></div></form></div>",
-        sub = crate::design::admin_subnav("crm"), em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src)
+<div class=actions><button class=btn type=submit>Simpan</button> <a class='ghost' href='/admin/crm'>Batal</a></div></form></div>\
+<div class=sec><div class=sec-h><h2>Segmentasi — {em}</h2></div>\
+<div class=grid>{list_ui}{tag_ui}</div></div>",
+        sub = crate::design::admin_subnav("crm"), em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src),
+        list_ui = list_ui, tag_ui = tag_ui
     );
     shell_admin("Admin — Ubah Kontak", &body, email)
 }

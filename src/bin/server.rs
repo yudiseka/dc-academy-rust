@@ -1764,8 +1764,12 @@ async fn admin_crm_contact_edit(
     let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
     let contact = s.db.crm_contact_get(&email).await
         .unwrap_or_else(|| serde_json::json!({ "email": email }));
+    let (cur_lists, cur_tags) = s.db.crm_labels_for(&email).await;
+    let lists = s.db.crm_groups("list").await;
+    let tags = s.db.crm_groups("tag").await;
     Html(dc_academy_rust::admin_render::crm_contact_edit(
         &contact, &session_email(&s, &headers).await,
+        &lists, &tags, &cur_lists, &cur_tags,
     )).into_response()
 }
 

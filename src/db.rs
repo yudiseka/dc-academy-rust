@@ -688,6 +688,24 @@ impl Db {
         out
     }
 
+    /// List & tag nama untuk satu email saja.
+    pub async fn crm_labels_for(&self, email: &str) -> (Vec<String>, Vec<String>) {
+        let mut out = (Vec::new(), Vec::new());
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return out };
+        let e = email.replace("'", "''");
+        if let Ok(rows) = conn.query(format!(
+            "SELECT l.name FROM dc_crm_contact_list x JOIN dc_crm_lists l ON l.id=x.list_id WHERE x.email='{}' ORDER BY l.name", e
+        )).await {
+            out.0 = rows.iter().map(|r| s(r,0)).collect();
+        }
+        if let Ok(rows) = conn.query(format!(
+            "SELECT t.name FROM dc_crm_contact_tag x JOIN dc_crm_tags t ON t.id=x.tag_id WHERE x.email='{}' ORDER BY t.name", e
+        )).await {
+            out.1 = rows.iter().map(|r| s(r,0)).collect();
+        }
+        out
+    }
+
     pub async fn crm_groups(&self, kind: &str) -> Vec<(i64, String, i64)> {
         let (table, count_sql) = if kind == "tag" {
             ("dc_crm_tags", "SELECT COUNT(*) FROM dc_crm_contact_tag x WHERE x.tag_id=t.id")
