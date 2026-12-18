@@ -51,6 +51,7 @@ main{padding:28px 0 60px;min-height:70vh}
 .card+.card{margin-top:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
 .grid>.card{margin:0}
+.kpi{font-size:28px;font-weight:800;color:var(--navy);margin-top:6px;line-height:1.1}
 .sec-title{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .sec-title h2{margin:0}.sec-title .link{margin-left:auto;font-size:14px;font-weight:700}
 

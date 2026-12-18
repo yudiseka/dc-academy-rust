@@ -484,3 +484,84 @@ pub fn crm_contact_edit(contact: &serde_json::Value, email: &str) -> String {
     );
     shell_admin("Admin — Ubah Kontak", &body, email)
 }
+
+
+/// Preview hasil baca CSV: (total baris, email valid, email kosong/duplikat dalam file, contoh 5 email).
+pub type CrmImportPreview = (usize, usize, usize, Vec<String>);
+
+/// Halaman impor kontak dari CSV lokal di server (data/audience_csv).
+#[allow(clippy::too_many_arguments)]
+pub fn crm_import_page(
+    files: &[(String, String)],       // (value, label)
+    current: &str,
+    lists: &[(i64, String, i64)],
+    tags: &[(i64, String, i64)],
+    preview: Option<&CrmImportPreview>,
+    sel_list: i64,
+    sel_tag: i64,
+    msg: Option<&str>,
+    email: &str,
+) -> String {
+    fn opts(groups: &[(i64, String, i64)], prefix: &str, selected: i64) -> String {
+        let mut o = format!("<option value=''>— tidak ada —</option>");
+        for (id, name, count) in groups {
+            let sel = if *id == selected { " selected" } else { "" };
+            o.push_str(&format!("<option value='{}{}'{}>{} ({})</option>", prefix, id, sel, esc(name), count));
+        }
+        o
+    }
+    let file_opts = files.iter().map(|(v, l)| {
+        let sel = if v == current { " selected" } else { "" };
+        format!("<option value='{}'{}>{}</option>", esc(v), sel, esc(l))
+    }).collect::<Vec<_>>().join("");
+    let (total, valid, skipped, sample) = match preview {
+        Some((t, v, s, ex)) => (*t, *v, *s, ex.clone()),
+        None => (0, 0, 0, Vec::new()),
+    };
+    let sample_html = if sample.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=card><h3>Contoh email valid</h3><div class=small>{}</div></div>",
+            sample.iter().map(|e| esc(e)).collect::<Vec<_>>().join("<br>"))
+    };
+    let notice = msg.map(|m| format!("<div class='badge ok' style='display:block;margin-bottom:12px'>{}</div>", esc(m))).unwrap_or_default();
+    let body = format!(r#"
+<div class=admin-wrap>{sub}
+<h1>Impor Kontak CRM</h1>{notice}
+<div class=grid>
+ <div class=card><div class=small>Baris dibaca</div><div class=kpi>{total}</div></div>
+ <div class=card><div class=small>Email valid</div><div class=kpi>{valid}</div></div>
+ <div class=card><div class=small>Lewati (tanpa email/duplikat)</div><div class=kpi>{skipped}</div></div>
+</div>
+<div class=card><h2>Sumber CSV &amp; segmentasi</h2>
+<form method=get action='/admin/crm/import' class=form-grid>
+<div class=field><label>File CSV</label><select name=src>{file_opts}</select></div>
+<div class=field><label>List</label><select name=list_id>{list_opts}</select></div>
+<div class=field><label>Tag</label><select name=tag_id>{tag_opts}</select></div>
+<div class=actions><button class=btn-sm type=submit>Pratinjau</button> <a class=ghost href='/admin/crm'>Kembali ke CRM</a></div>
+</form>
+<div class=small>Baris tanpa email dilewati. Email yang sama diperbarui, bukan diduplikat. List/Tag opsional.</div>
+</div>
+{sample_html}
+<div class=card><h2>Jalankan impor</h2>
+<form method=post action='/admin/crm/import'>
+<input type=hidden name=src value='{src_a}'>
+<input type=hidden name=list_id value='{list_a}'>
+<input type=hidden name=tag_id value='{tag_a}'>
+<div class=actions>
+ <button class=btn type=submit name=dry value=1>Pratinjau saja (dry run)</button>
+ <button class=btn type=submit name=dry value=0>Impor {valid} kontak</button>
+</div>
+</form>
+<div class=small>Hanya file dalam daftar di atas yang bisa diimpor. Tidak ada pengiriman email.</div>
+</div></div>"#,
+        sub = crate::design::admin_subnav("crm"),
+        notice = notice, total = total, valid = valid, skipped = skipped,
+        file_opts = file_opts,
+        list_opts = opts(lists, "l:", sel_list), tag_opts = opts(tags, "t:", sel_tag),
+        sample_html = sample_html,
+        src_a = esc(current),
+        list_a = sel_list.to_string(), tag_a = sel_tag.to_string(),
+    );
+    shell_admin("Admin — Impor Kontak CRM", &body, email)
+}

@@ -600,6 +600,51 @@ impl Db {
         Ok(())
     }
 
+    pub async fn crm_allowed_emails(&self) -> Vec<String> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email FROM dc_allowed_email ORDER BY email").await {
+            Ok(rows) => rows.into_iter().map(|r| s(&r, 0)).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    /// Impor kontak massal: upsert contact + pasang list/tag. `dry` = hanya hitung, tidak tulis.
+    /// Kembalikan (baris_valid, kontak_baru, kontak_diperbarui, kontak_terlewat).
+    pub async fn crm_import(
+        &self,
+        rows: &[(String, String, String)], // (email, name, phone)
+        source: &str,
+        list_id: Option<i64>,
+        tag_id: Option<i64>,
+        dry: bool,
+    ) -> Result<(usize, usize, usize, usize), String> {
+        if dry { return Ok((rows.len(), 0, 0, 0)); }
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let mut nuovo = 0usize; let mut upd = 0usize; let mut skip = 0usize;
+        for (email, name, phone) in rows {
+            let exists: Vec<mysql_async::Value> = conn.exec(
+                "SELECT email FROM dc_crm_contacts WHERE email=?", (email,)
+            ).await.map_err(|e| e.to_string())?;
+            if exists.is_empty() { nuovo += 1; } else { upd += 1; }
+            conn.exec_drop(
+                "INSERT INTO dc_crm_contacts(email,name,phone,source) VALUES(?,?,?,?)
+                 ON DUPLICATE KEY UPDATE name=IF(VALUES(name)<>'',VALUES(name),name),
+                   phone=IF(VALUES(phone)<>'',VALUES(phone),phone),
+                   source=VALUES(source)",
+                (email, name, phone, source),
+            ).await.map_err(|e| e.to_string())?;
+            if let Some(id) = list_id {
+                conn.exec_drop("INSERT IGNORE INTO dc_crm_contact_list(email,list_id) VALUES(?,?)", (email, id))
+                    .await.map_err(|e| e.to_string())?;
+            }
+            if let Some(id) = tag_id {
+                conn.exec_drop("INSERT IGNORE INTO dc_crm_contact_tag(email,tag_id) VALUES(?,?)", (email, id))
+                    .await.map_err(|e| e.to_string())?;
+            }
+        }
+        Ok((rows.len(), nuovo, upd, skip))
+    }
+
     /// Pasang satu list/tag ke kontak: act=add|del, kind=list|tag.
     pub async fn crm_link(&self, email: &str, kind: &str, id: i64, add: bool) -> Result<(), String> {
         let table = if kind == "tag" { "dc_crm_contact_tag" } else { "dc_crm_contact_list" };

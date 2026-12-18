@@ -1575,6 +1575,119 @@ async fn admin_access_save(
 }
 
 
+
+// ---- CRM Email: impor kontak dari CSV lokal (whitelist) ----
+fn crm_csv_files() -> Vec<(String, String)> {
+    let base = std::path::Path::new("/home/ubuntu/dconsulting/data/audience_csv");
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(base) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("csv") {
+                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
+                if name.starts_with('.') { continue; }
+                let rel = format!("audience_csv/{}", name);
+                out.push((rel, name));
+            }
+        }
+    }
+    out.sort();
+    out.push(("__allowed_email".into(), "dc_allowed_email (tabel lokal, 156 email)".into()));
+    out
+}
+
+fn crm_csv_path(src: &str) -> Option<std::path::PathBuf> {
+    if src == "__allowed_email" { return None; }
+    // whitelist ketat: hanya audience_csv/<nama>.csv, tanpa path traversal
+    let name = src.strip_prefix("audience_csv/")?;
+    if name.is_empty() || name.contains('/') || name.contains('\\') || !name.ends_with(".csv") { return None; }
+    let p = std::path::Path::new("/home/ubuntu/dconsulting/data/audience_csv").join(name);
+    if p.is_file() { Some(p) } else { None }
+}
+
+/// Baca kontak dari sumber. Kembalikan (baris, valid, skip, contoh_email, rows_untuk_db).
+async fn crm_read_source(s: &AppState, src: &str) -> (usize, usize, usize, Vec<String>, Vec<(String, String, String)>) {
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut skip = 0usize; let mut total = 0usize;
+    let mut add = |email: &str, name: &str, phone: &str, total: &mut usize, skip: &mut usize| {
+        *total += 1;
+        let e = email.trim().to_lowercase();
+        if e.is_empty() || !e.contains('@') || e.len() > 250 || e.contains(char::is_whitespace) || !seen.insert(e.clone()) {
+            *skip += 1; return;
+        }
+        rows.push((e, name.trim().to_string(), phone.trim().to_string()));
+    };
+    if src == "__allowed_email" {
+        let emails = s.db.crm_allowed_emails().await;
+        for e in emails { add(&e, "", "", &mut total, &mut skip); }
+    } else if let Some(path) = crm_csv_path(src) {
+        if let Ok(mut rdr) = csv::Reader::from_path(&path) {
+            for rec in rdr.records().flatten() {
+                let email = rec.get(0).unwrap_or("");
+                let phone = rec.get(1).unwrap_or("");
+                add(email, "", phone, &mut total, &mut skip);
+            }
+        }
+    }
+    let valid = rows.len();
+    let sample = rows.iter().take(5).map(|r| r.0.clone()).collect();
+    (total, valid, skip, sample, rows)
+}
+
+async fn admin_crm_import(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| q.get(k).cloned().unwrap_or_default().trim().to_string();
+    let src = get("src");
+    let files = crm_csv_files();
+    if src.is_empty() || (src != "__allowed_email" && crm_csv_path(&src).is_none()) {
+        let preview: dc_academy_rust::admin_render::CrmImportPreview = (0, 0, 0, vec![]);
+        return Html(dc_academy_rust::admin_render::crm_import_page(
+            &files, "", &s.db.crm_groups("list").await, &s.db.crm_groups("tag").await,
+            Some(&preview), 0, 0, Some("pilih file CSV dulu"), &session_email(&s, &headers).await,
+        )).into_response();
+    }
+    let (total, valid, skip, sample, _) = crm_read_source(&s, &src).await;
+    let preview = (total, valid, skip, sample);
+    let sel_list = get("list_id").parse::<i64>().unwrap_or(0);
+    let sel_tag = get("tag_id").parse::<i64>().unwrap_or(0);
+    Html(dc_academy_rust::admin_render::crm_import_page(
+        &files, &src, &s.db.crm_groups("list").await, &s.db.crm_groups("tag").await,
+        Some(&preview), sel_list, sel_tag, None, &session_email(&s, &headers).await,
+    )).into_response()
+}
+
+async fn admin_crm_import_run(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    let src = get("src");
+    if src != "__allowed_email" && crm_csv_path(&src).is_none() {
+        return redirect_to("/admin/crm/import?msg=sumber%20tidak%20diizinkan");
+    }
+    let dry = get("dry") == "1";
+    let (_, _, _, _, rows) = crm_read_source(&s, &src).await;
+    let list_id = get("list_id").parse::<i64>().ok().filter(|x| *x > 0);
+    let tag_id = get("tag_id").parse::<i64>().ok().filter(|x| *x > 0);
+    let source_label = if src == "__allowed_email" { "allowed_email".to_string() }
+        else { src.trim_start_matches("audience_csv/").trim_end_matches(".csv").to_lowercase() };
+    match s.db.crm_import(&rows, &source_label, list_id, tag_id, dry).await {
+        Ok((n, baru, upd, _)) => {
+            let m = if dry { format!("dry run: {} valid ({} baru, {} update)", n, baru, upd) }
+                    else { format!("impor {} kontak ({} baru, {} update)", n, baru, upd) };
+            redirect_to(&format!("/admin/crm/import?msg={}", urlencode(&m)))
+        }
+        Err(e) => redirect_to(&format!("/admin/crm/import?msg={}", urlencode(&e))),
+    }
+}
+
 // ---- CRM Email (admin): kontak + list/tag. Tidak mengirim email. ----
 async fn admin_crm(
     State(s): State<AppState>,
@@ -1800,6 +1913,7 @@ async fn main() {
         .route("/admin/users", get(admin_users))
         .route("/admin/crm", get(admin_crm))
         .route("/admin/crm/contact", get(admin_crm_contact_edit).post(admin_crm_contact))
+        .route("/admin/crm/import", get(admin_crm_import).post(admin_crm_import_run))
         .route("/admin/crm/contact/delete", post(admin_crm_contact_delete))
         .route("/admin/crm/group/add", post(admin_crm_group_add))
         .route("/admin/crm/group/delete", post(admin_crm_group_delete))
