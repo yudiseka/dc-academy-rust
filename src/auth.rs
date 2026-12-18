@@ -49,7 +49,10 @@ impl AuthState {
             return true;
         }
         // Course Internal hanya untuk admin & internal.
-        if self.db.course_audience(&_course.slug).await == "Internal" && !is_internal {
+        if is_internal {
+            return true;
+        }
+        if self.db.course_audience(&_course.slug).await == "Internal" {
             return false;
         }
         self.db.assigned(e, &_course.slug).await
