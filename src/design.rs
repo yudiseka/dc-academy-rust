@@ -51,14 +51,13 @@ main{padding:28px 0 60px;min-height:70vh}
 .card+.card{margin-top:16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
 .grid>.card{margin:0}
-/* Segmentasi CRM: 2 kanvas penuh + isi multi-kolom agar tidak panjang ke bawah */
-.seg-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+/* Segmentasi CRM: tiap kanvas penuh lebar, isi 1 kolom, teks tidak dipotong */
+.seg-grid{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
 .seg-grid>.card{margin:0;min-width:0}
-.seg-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px;margin:12px 0}
-.seg-items .lesson-item{display:flex;gap:6px;padding:3px 0;border-bottom:1px solid var(--line);min-width:0;font-size:12px}
-.seg-items .lesson-item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.seg-items .lesson-item form{flex:none}
-@media(max-width:900px){.seg-grid{grid-template-columns:1fr}}
+.seg-items{display:grid;grid-template-columns:1fr;gap:2px 12px;margin:12px 0}
+.seg-items .lesson-item{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
+.seg-items .lesson-item b{overflow:visible;white-space:normal;word-break:break-word}
+.seg-items .lesson-item form{flex:none;margin-left:auto}
 .kpi{font-size:28px;font-weight:800;color:var(--navy);margin-top:6px;line-height:1.1}
 .sec-title{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .sec-title h2{margin:0}.sec-title .link{margin-left:auto;font-size:14px;font-weight:700}
