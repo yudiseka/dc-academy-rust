@@ -371,7 +371,13 @@ pub fn crm_page(
     filter: Option<&str>,
     msg: Option<&str>,
     email: &str,
+    total: i64,
+    page: i64,
+    per_page: i64,
 ) -> String {
+    fn urlenc(s: &str) -> String {
+        s.replace('%', "%25").replace('#', "%23").replace('&', "%26").replace(' ', "%20")
+    }
     fn opts(groups: &[(i64, String, i64)], selected: Option<&str>, prefix: &str) -> String {
         let mut s = String::new();
         for (id, name, n) in groups {
@@ -395,20 +401,26 @@ pub fn crm_page(
         let (ls, ts) = labels.get(em).cloned().unwrap_or_default();
         let lb: String = ls.iter().map(|x| format!("<span class='badge info'>{}</span>", esc(x))).collect();
         let tb: String = ts.iter().map(|x| format!("<span class='badge ok'>{}</span>", esc(x))).collect();
-        let group_opts: String = lists.iter().map(|(id, name, _)| {
-            let has = labels.get(em).map(|(l, _)| l.contains(name)).unwrap_or(false);
-            let act = if has { "del" } else { "add" };
-            let txt = if has { format!("keluar dari {name}") } else { format!("masuk {name}") };
-            format!("<form class=inline-form method=post action='/admin/crm/link'><input type=hidden name=email value='{em}'><input type=hidden name=kind value=list><input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'><button class=btn-sm type=submit>{txt}</button></form>",
-                em = esc(em), id = id, act = act, txt = esc(&txt))
+        let list_opts: String = lists.iter().map(|(id, name, _)| {
+            format!("<option value='{id}'>{name}</option>", id = id, name = esc(name))
         }).collect();
         let tag_opts: String = tags.iter().map(|(id, name, _)| {
-            let has = labels.get(em).map(|(_, t)| t.contains(name)).unwrap_or(false);
-            let act = if has { "del" } else { "add" };
-            let txt = if has { format!("hapus tag {name}") } else { format!("tag {name}") };
-            format!("<form class=inline-form method=post action='/admin/crm/link'><input type=hidden name=email value='{em}'><input type=hidden name=kind value=tag><input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'><button class=btn-sm type=submit>{txt}</button></form>",
-                em = esc(em), id = id, act = act, txt = esc(&txt))
+            format!("<option value='{id}'>{name}</option>", id = id, name = esc(name))
         }).collect();
+        let group_opts = format!(
+            "<form class=inline-form method=post action='/admin/crm/link'>\
+<input type=hidden name=email value='{em}'><input type=hidden name=kind value=list>\
+<select name=id class=btn-sm>{opts}</select>\
+<select name=act class=btn-sm><option value=add>masuk</option><option value=del>keluar</option></select>\
+<button class=btn-sm type=submit>→</button></form>",
+            em = esc(em), opts = list_opts);
+        let tag_opts = format!(
+            "<form class=inline-form method=post action='/admin/crm/link'>\
+<input type=hidden name=email value='{em}'><input type=hidden name=kind value=tag>\
+<select name=id class=btn-sm>{opts}</select>\
+<select name=act class=btn-sm><option value=add>tag</option><option value=del>hapus</option></select>\
+<button class=btn-sm type=submit>→</button></form>",
+            em = esc(em), opts = tag_opts);
         format!("<tr><td><b>{em}</b><div class=small>{nm}</div></td><td>{ph}<div class=small>{src}</div></td>\
 <td>{lb}{tb}</td><td><div class=actions>{group_opts}{tag_opts}<a class='btn-sm' href='/admin/crm/contact?email={em}'>edit</a>\
 <form class=inline-form method=post action='/admin/crm/contact/delete'><input type=hidden name=email value='{em}'>\
@@ -416,6 +428,15 @@ pub fn crm_page(
             em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src), lb = lb, tb = tb,
             group_opts = group_opts, tag_opts = tag_opts)
     }).collect();
+
+    let pages = ((total.max(1) + per_page - 1) / per_page).max(1);
+    let qf = if filter.is_empty() { String::new() } else { format!("&filter={}", urlenc(filter)) };
+    let pager = format!(
+        "<div class=actions style='margin:10px 0'><span class=muted>Halaman {page} / {pages} — {total} kontak</span>\
+{prev}<a class='btn-sm' href='/admin/crm?page={next}{qf}'>Berikutnya →</a></div>",
+        page = page, pages = pages, total = total, qf = qf,
+        prev = if page > 1 { format!("<a class='btn-sm' href='/admin/crm?page={}{}'>← Sebelumnya</a>", page-1, qf) } else { String::new() },
+        next = (page+1).min(pages));
 
     let empty = if contacts.is_empty() {
         "<div class='empty'><span class=ic>▤</span><b>Belum ada kontak.</b><div>Tambah kontak pertama lewat form di atas.</div></div>"
@@ -452,14 +473,14 @@ pub fn crm_page(
 <form class=filterform method=get action='/admin/crm'>\
 <select name=filter onchange='this.form.submit()'>\
 <option value=''>Semua kontak</option>{lo}{to}</select>\
-</form>{empty}\
+</form>{empty}{pager}\
 <div class=table-wrap><table class=tbl><thead>\
 <tr><th>Kontak</th><th>Kontak detail</th><th>List &amp; Tag</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>\
 <div class=sec><div class=sec-h><h2>Segmentasi</h2></div>\
 <div class=grid>{listbox}{tagbox}</div></div>",
-        sub = crate::design::admin_subnav("crm"), note = note(msg), n = contacts.len(),
+        sub = crate::design::admin_subnav("crm"), note = note(msg), n = total,
         nl = lists.len(), nt = tags.len(), lo = opts(lists, Some(filter), "l:"), to = opts(tags, Some(filter), "t:"),
-        empty = empty, rows = rows,
+        empty = empty, rows = rows, pager = pager,
         listbox = groups_html("list", "List", lists), tagbox = groups_html("tag", "Tag", tags)
     );
     shell_admin("Admin — CRM Email", &body, email)

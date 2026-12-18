@@ -1703,7 +1703,9 @@ async fn admin_crm(
     } else {
         (None, None)
     };
-    let contacts = s.db.crm_contacts(list_id, tag_id).await;
+    let page = q.get("page").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    let per_page = 50i64;
+    let (total, contacts) = s.db.crm_contacts(list_id, tag_id, page, per_page).await;
     let labels = s.db.crm_labels().await;
     let lists = s.db.crm_groups("list").await;
     let tags = s.db.crm_groups("tag").await;
@@ -1711,7 +1713,7 @@ async fn admin_crm(
     Html(dc_academy_rust::admin_render::crm_page(
         &contacts, &labels, &lists, &tags,
         if filter.is_empty() { None } else { Some(&filter) }, msg,
-        &session_email(&s, &headers).await,
+        &session_email(&s, &headers).await, total, page, per_page,
     )).into_response()
 }
 
@@ -1760,8 +1762,7 @@ async fn admin_crm_contact_edit(
 ) -> impl IntoResponse {
     if !require_admin(&s, &headers).await { return admin_deny(); }
     let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
-    let contact = s.db.crm_contacts(None, None).await
-        .into_iter().find(|c| c["email"].as_str() == Some(email.as_str()))
+    let contact = s.db.crm_contact_get(&email).await
         .unwrap_or_else(|| serde_json::json!({ "email": email }));
     Html(dc_academy_rust::admin_render::crm_contact_edit(
         &contact, &session_email(&s, &headers).await,

@@ -562,24 +562,37 @@ impl Db {
             }))
     }
     // ---- CRM Email: kontak, list, tag (lokal — bukan FluentCRM produksi) ----
-    pub async fn crm_contacts(&self, list_id: Option<i64>, tag_id: Option<i64>) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        // Filter dipilih via EXISTS agar tidak duplikat baris.
-        let mut sql = String::from(
-            "SELECT email,name,phone,source FROM dc_crm_contacts c WHERE 1=1"
-        );
+    pub async fn crm_contact_get(&self, email: &str) -> Option<Value> {
+        let mut conn = self.pool.get_conn().await.ok()?;
+        let row: Option<mysql_async::Row> = conn.query_first(format!(
+            "SELECT email,name,phone,source FROM dc_crm_contacts WHERE email='{}'",
+            email.replace("'", "''")
+        )).await.ok()?;
+        row.map(|r| serde_json::json!({
+            "email": s(&r,0), "name": s(&r,1), "phone": s(&r,2), "source": s(&r,3),
+        }))
+    }
+
+    /// Kontak CRM dengan pagination. Return (total, rows).
+    pub async fn crm_contacts(&self, list_id: Option<i64>, tag_id: Option<i64>, page: i64, per_page: i64) -> (i64, Vec<Value>) {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (0, vec![]) };
+        let mut where_sql = String::from("1=1");
         if let Some(id) = list_id {
-            sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_list x WHERE x.email=c.email AND x.list_id={})", id));
+            where_sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_list x WHERE x.email=c.email AND x.list_id={})", id));
         }
         if let Some(id) = tag_id {
-            sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_tag x WHERE x.email=c.email AND x.tag_id={})", id));
+            where_sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_tag x WHERE x.email=c.email AND x.tag_id={})", id));
         }
-        sql.push_str(" ORDER BY email");
+        let total: i64 = match conn.query_first(format!("SELECT COUNT(*) FROM dc_crm_contacts c WHERE {}", where_sql)).await {
+            Ok(Some(v)) => v, _ => 0,
+        };
+        let offset = (page.max(1) - 1) * per_page;
+        let sql = format!("SELECT email,name,phone,source FROM dc_crm_contacts c WHERE {} ORDER BY email LIMIT {} OFFSET {}", where_sql, per_page, offset);
         match conn.query(sql).await {
-            Ok(rows) => rows.iter().map(|r| serde_json::json!({
+            Ok(rows) => (total, rows.iter().map(|r| serde_json::json!({
                 "email": s(r,0), "name": s(r,1), "phone": s(r,2), "source": s(r,3),
-            })).collect(),
-            Err(_) => vec![],
+            })).collect()),
+            Err(_) => (total, vec![]),
         }
     }
 
