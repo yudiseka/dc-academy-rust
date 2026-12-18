@@ -423,16 +423,17 @@ pub fn crm_page(
 
     let groups_html = |kind: &str, title: &str, groups: &[(i64, String, i64)]| {
         let items: String = groups.iter().map(|(id, name, n)| {
-            format!("<div class=lesson-item><b>{name}</b> <span class=muted>({n} kontak)</span>\
+            format!("<div class=lesson-item><b>{name}</b> <span class=muted>({n})</span>\\
 <form class=inline-form method=post action='/admin/crm/group/delete'><input type=hidden name=kind value='{kind}'>\
 <input type=hidden name=id value='{id}'><button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus {name}?')\">hapus</button></form></div>",
                 name = esc(name), n = n, kind = kind, id = id)
         }).collect();
         let placeholder = if kind == "tag" { "Nama tag baru" } else { "Nama list baru" };
-        format!("<div class=card><h3>{title}</h3>{items}\
+        format!("<div class=card><h3>{title} <span class=muted>({cnt})</span></h3>\
+<div class=seg-items>{items}</div>\
 <form class=inline-form method=post action='/admin/crm/group/add'><input type=hidden name=kind value='{kind}'>\
 <input name=name placeholder='{placeholder}' required><button class=btn-sm type=submit>+ Tambah</button></form></div>",
-            title = title, items = items, kind = kind, placeholder = placeholder)
+            title = title, items = items, cnt = groups.len(), kind = kind, placeholder = placeholder)
     };
 
     let body = format!(
@@ -456,7 +457,7 @@ pub fn crm_page(
 <div class=table-wrap><table class=tbl><thead>\
 <tr><th>Kontak</th><th>Kontak detail</th><th>List &amp; Tag</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>\
 <div class=sec><div class=sec-h><h2>Segmentasi</h2></div>\
-<div class=grid>{listbox}{tagbox}</div></div>",
+<div class=seg-grid>{listbox}{tagbox}</div></div>",
         sub = crate::design::admin_subnav("crm"), note = note(msg), n = total,
         nl = lists.len(), nt = tags.len(), lo = opts(lists, Some(filter), "l:"), to = opts(tags, Some(filter), "t:"),
         empty = empty, rows = rows, pager = pager,
@@ -502,8 +503,8 @@ pub fn crm_contact_edit(
                 em = esc(em), kind = kind, id = id, act = act, cls = cls,
                 txt = txt, name = esc(name))
         }).collect();
-        format!("<div class=card><h3>{title}</h3><div class=actions>{items}</div></div>",
-            title = title, items = items)
+        format!("<div class=card><h3>{title} <span class=muted>({cnt})</span></h3><div class=seg-items>{items}</div></div>",
+            title = title, items = items, cnt = groups.len())
     }
     let list_ui = seg_ui("list", "List", lists, cur_lists, em, "masuk", "keluar");
     let tag_ui = seg_ui("tag", "Tag", tags, cur_tags, em, "tag", "hapus");
@@ -517,7 +518,7 @@ pub fn crm_contact_edit(
 <div class=field><label>Sumber</label><input name=source value='{src}'></div>\
 <div class=actions><button class=btn type=submit>Simpan</button> <a class='ghost' href='/admin/crm'>Batal</a></div></form></div>\
 <div class=sec><div class=sec-h><h2>Segmentasi — {em}</h2></div>\
-<div class=grid>{list_ui}{tag_ui}</div></div>",
+<div class=seg-grid>{list_ui}{tag_ui}</div></div>",
         sub = crate::design::admin_subnav("crm"), em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src),
         list_ui = list_ui, tag_ui = tag_ui
     );
