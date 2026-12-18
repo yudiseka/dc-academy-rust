@@ -65,6 +65,11 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_user_courses (email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (email, course_slug), FOREIGN KEY (email) REFERENCES dc_users(email) ON DELETE CASCADE, FOREIGN KEY (course_slug) REFERENCES dc_courses(slug) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_deleted (slug VARCHAR(255) PRIMARY KEY, deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_leads (id BIGINT AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL, email VARCHAR(255) NOT NULL, phone VARCHAR(32) NOT NULL DEFAULT '', product_sku VARCHAR(64) NOT NULL, source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_contacts (email VARCHAR(255) PRIMARY KEY, name VARCHAR(255) NOT NULL DEFAULT '', phone VARCHAR(32) NOT NULL DEFAULT '', source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_lists (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_tags (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_override (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', lessons_json MEDIUMTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_login_attempt (email VARCHAR(255) PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         ] {
@@ -556,6 +561,107 @@ impl Db {
                 "code": s(&r,0), "user_email": email, "course_slug": slug, "issued_at": i64v(&r,1), "course_fp": "",
             }))
     }
+    // ---- CRM Email: kontak, list, tag (lokal — bukan FluentCRM produksi) ----
+    pub async fn crm_contacts(&self, list_id: Option<i64>, tag_id: Option<i64>) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        // Filter dipilih via EXISTS agar tidak duplikat baris.
+        let mut sql = String::from(
+            "SELECT email,name,phone,source FROM dc_crm_contacts c WHERE 1=1"
+        );
+        if let Some(id) = list_id {
+            sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_list x WHERE x.email=c.email AND x.list_id={})", id));
+        }
+        if let Some(id) = tag_id {
+            sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_tag x WHERE x.email=c.email AND x.tag_id={})", id));
+        }
+        sql.push_str(" ORDER BY email");
+        match conn.query(sql).await {
+            Ok(rows) => rows.iter().map(|r| serde_json::json!({
+                "email": s(r,0), "name": s(r,1), "phone": s(r,2), "source": s(r,3),
+            })).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn crm_contact_put(&self, email: &str, name: &str, phone: &str, source: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(
+            "INSERT INTO dc_crm_contacts(email,name,phone,source) VALUES(?,?,?,?) \
+             ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),source=VALUES(source)",
+            (email, name, phone, source),
+        ).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn crm_contact_del(&self, email: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contacts WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contact_list WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contact_tag WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Pasang satu list/tag ke kontak: act=add|del, kind=list|tag.
+    pub async fn crm_link(&self, email: &str, kind: &str, id: i64, add: bool) -> Result<(), String> {
+        let table = if kind == "tag" { "dc_crm_contact_tag" } else { "dc_crm_contact_list" };
+        let col = if kind == "tag" { "tag_id" } else { "list_id" };
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let sql = if add {
+            format!("INSERT IGNORE INTO {}(email,{}) VALUES(?,?)", table, col)
+        } else {
+            format!("DELETE FROM {} WHERE email=? AND {}=?", table, col)
+        };
+        conn.exec_drop(sql, (email, id)).await.map_err(|e| e.to_string())
+    }
+
+    /// Satu query ambil semua label list & tag tiap kontak (dipakai render).
+    pub async fn crm_labels(&self) -> std::collections::HashMap<String, (Vec<String>, Vec<String>)> {
+        let mut out: std::collections::HashMap<String, (Vec<String>, Vec<String>)> = std::collections::HashMap::new();
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return out };
+        if let Ok(rows) = conn.query(
+            "SELECT x.email,l.name FROM dc_crm_contact_list x JOIN dc_crm_lists l ON l.id=x.list_id ORDER BY l.name"
+        ).await {
+            for r in rows { out.entry(s(&r,0)).or_default().0.push(s(&r,1)); }
+        }
+        if let Ok(rows) = conn.query(
+            "SELECT x.email,t.name FROM dc_crm_contact_tag x JOIN dc_crm_tags t ON t.id=x.tag_id ORDER BY t.name"
+        ).await {
+            for r in rows { out.entry(s(&r,0)).or_default().1.push(s(&r,1)); }
+        }
+        out
+    }
+
+    pub async fn crm_groups(&self, kind: &str) -> Vec<(i64, String, i64)> {
+        let (table, count_sql) = if kind == "tag" {
+            ("dc_crm_tags", "SELECT COUNT(*) FROM dc_crm_contact_tag x WHERE x.tag_id=t.id")
+        } else {
+            ("dc_crm_lists", "SELECT COUNT(*) FROM dc_crm_contact_list x WHERE x.list_id=t.id")
+        };
+        let sql = format!("SELECT t.id,t.name,({}) AS n FROM {} t ORDER BY t.name", count_sql, table);
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query(sql).await {
+            Ok(rows) => rows.iter().map(|r| (i64v(r,0), s(r,1), i64v(r,2))).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn crm_group_add(&self, kind: &str, name: &str) -> Result<(), String> {
+        let table = if kind == "tag" { "dc_crm_tags" } else { "dc_crm_lists" };
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(format!("INSERT INTO {}(name) VALUES(?)", table), (name,)).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn crm_group_del(&self, kind: &str, id: i64) -> Result<(), String> {
+        let (table, link) = if kind == "tag" {
+            ("dc_crm_tags", "dc_crm_contact_tag")
+        } else {
+            ("dc_crm_lists", "dc_crm_contact_list")
+        };
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(format!("DELETE FROM {} WHERE id=?", table), (id,)).await.map_err(|e| e.to_string())?;
+        let col = if kind == "tag" { "tag_id" } else { "list_id" };
+        conn.exec_drop(format!("DELETE FROM {} WHERE {}=?", link, col), (id,)).await.map_err(|e| e.to_string())
+    }
+
     pub async fn lead_save(
         &self,
         name: &str,

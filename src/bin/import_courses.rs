@@ -27,16 +27,40 @@ async fn main() {
             match serde_json::from_str::<Vec<serde_json::Value>>(lj) {
                 Ok(ls) => {
                     tl += ls.len();
-                    tv += ls.iter().map(|l| l.get("videos").and_then(|v| v.as_array()).map_or(0, |a| a.len())).sum::<usize>();
+                    tv += ls
+                        .iter()
+                        .map(|l| {
+                            l.get("videos")
+                                .and_then(|v| v.as_array())
+                                .map_or(0, |a| a.len())
+                        })
+                        .sum::<usize>();
                 }
-                Err(_) => { bad += 1; eprintln!("JSON rusak: {slug}"); }
+                Err(_) => {
+                    bad += 1;
+                    eprintln!("JSON rusak: {slug}");
+                }
             }
         }
-        println!("VERIFY DB: {} course, {} lesson, {} video, {} JSON rusak", rows.len(), tl, tv, bad);
+        println!(
+            "VERIFY DB: {} course, {} lesson, {} video, {} JSON rusak",
+            rows.len(),
+            tl,
+            tv,
+            bad
+        );
         for (slug, title, _s, lj, _a) in &rows {
             if slug.contains("pajak") || slug.contains("sistemasi") {
                 let n = serde_json::from_str::<Vec<serde_json::Value>>(lj)
-                    .map(|ls| ls.iter().map(|l| l.get("videos").and_then(|v| v.as_array()).map_or(0,|a|a.len())).sum::<usize>())
+                    .map(|ls| {
+                        ls.iter()
+                            .map(|l| {
+                                l.get("videos")
+                                    .and_then(|v| v.as_array())
+                                    .map_or(0, |a| a.len())
+                            })
+                            .sum::<usize>()
+                    })
                     .unwrap_or(0);
                 println!("  {slug} | {title} | {n} video");
             }
@@ -46,11 +70,18 @@ async fn main() {
 
     let raw = fs::read_to_string(&path).expect("baca staging");
     let v: serde_json::Value = serde_json::from_str(&raw).expect("parse staging JSON");
-    let courses = v.get("courses").and_then(|c| c.as_array()).expect("courses[]");
+    let courses = v
+        .get("courses")
+        .and_then(|c| c.as_array())
+        .expect("courses[]");
 
     let deleted: HashSet<String> = db.course_deleted().await;
     let existing: Vec<_> = db.course_override_all().await;
-    println!("DB sebelum: {} override, {} tombstone", existing.len(), deleted.len());
+    println!(
+        "DB sebelum: {} override, {} tombstone",
+        existing.len(),
+        deleted.len()
+    );
 
     let mut ok = 0usize;
     let mut skip = 0usize;
@@ -76,7 +107,9 @@ async fn main() {
         }
         let lessons_json = serde_json::to_string(&lessons).expect("serialize lessons");
         if apply {
-            db.course_meta_put(slug, title, true).await.expect("course_meta_put");
+            db.course_meta_put(slug, title, true)
+                .await
+                .expect("course_meta_put");
             db.course_override_put(slug, title, "", &lessons_json, true)
                 .await
                 .expect("course_override_put");
@@ -97,7 +130,12 @@ async fn main() {
         println!("Backup {} override lama -> {}", snapshot.len(), bak);
 
         let after = db.course_override_all().await;
-        println!("SELESAI apply: {} course upsert, {} skip. Override setelah: {}", ok, skip, after.len());
+        println!(
+            "SELESAI apply: {} course upsert, {} skip. Override setelah: {}",
+            ok,
+            skip,
+            after.len()
+        );
     } else {
         println!("DRY-RUN: {} course siap diimport, {} skip. Tidak ada penulisan DB. Tambahkan --apply untuk eksekusi.", ok, skip);
     }

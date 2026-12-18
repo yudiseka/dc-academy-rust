@@ -185,12 +185,16 @@ impl Progress {
     pub fn quizzes_passed(&self, course: &Course) -> bool {
         for l in &course.lessons {
             if let Some(q) = &l.quiz {
-                if self.quiz_scores.get(&l.id).copied().unwrap_or(0) < q.pass_score { return false; }
+                if self.quiz_scores.get(&l.id).copied().unwrap_or(0) < q.pass_score {
+                    return false;
+                }
             }
             for (i, v) in l.videos.iter().enumerate() {
                 if let Some(q) = &v.quiz {
                     let key = format!("{}#{}", l.id, i);
-                    if self.quiz_scores.get(&key).copied().unwrap_or(0) < q.pass_score { return false; }
+                    if self.quiz_scores.get(&key).copied().unwrap_or(0) < q.pass_score {
+                        return false;
+                    }
                 }
             }
         }
@@ -219,7 +223,12 @@ impl Progress {
             course.lessons.iter().map(|l| l.id.as_str()).collect();
         self.completed.retain(|c| !valid.contains(c.as_str()));
         self.course_fps.insert(course.slug.clone(), fp);
-        if self.certificate.as_ref().map(|c| c.course_slug == course.slug).unwrap_or(false) {
+        if self
+            .certificate
+            .as_ref()
+            .map(|c| c.course_slug == course.slug)
+            .unwrap_or(false)
+        {
             self.certificate = None;
         }
         true
@@ -255,14 +264,27 @@ mod tests_new_video_resets_progress {
 
     fn course_with_video_titles(titles: &[&str]) -> Course {
         Course {
-            slug: "c".into(), sku: "S".into(), title: "C".into(),
+            slug: "c".into(),
+            sku: "S".into(),
+            title: "C".into(),
             lessons: vec![Lesson {
-                id: "l1".into(), title: "L1".into(), kind: LessonKind::Video,
-                order: 1, wp_id: 0, topics: 0, quiz: None,
-                content_html: String::new(), source_url: String::new(),
-                videos: titles.iter().map(|t| Video {
-                    title: (*t).into(), youtube_id: format!("yt-{}", t), quiz: None,
-                }).collect(),
+                id: "l1".into(),
+                title: "L1".into(),
+                kind: LessonKind::Video,
+                order: 1,
+                wp_id: 0,
+                topics: 0,
+                quiz: None,
+                content_html: String::new(),
+                source_url: String::new(),
+                videos: titles
+                    .iter()
+                    .map(|t| Video {
+                        title: (*t).into(),
+                        youtube_id: format!("yt-{}", t),
+                        quiz: None,
+                    })
+                    .collect(),
             }],
             gate: None,
         }

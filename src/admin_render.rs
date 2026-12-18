@@ -358,3 +358,129 @@ pub fn quiz_scores_page(
     );
     shell_admin("Admin — Skor Quiz", &body, email)
 }
+
+
+/// Halaman CRM Email lokal: kontak + segmentasi (list & tag).
+/// Tidak mengirim email — hanya mengelola data kontak dan pengelompokannya.
+#[allow(clippy::too_many_arguments)]
+pub fn crm_page(
+    contacts: &[serde_json::Value],
+    labels: &std::collections::HashMap<String, (Vec<String>, Vec<String>)>,
+    lists: &[(i64, String, i64)],
+    tags: &[(i64, String, i64)],
+    filter: Option<&str>,
+    msg: Option<&str>,
+    email: &str,
+) -> String {
+    fn opts(groups: &[(i64, String, i64)], selected: Option<&str>, prefix: &str) -> String {
+        let mut s = String::new();
+        for (id, name, n) in groups {
+            let val = format!("{prefix}{id}");
+            let on = if selected == Some(val.as_str()) { " selected" } else { "" };
+            s.push_str(&format!(
+                "<option value='{val}'{on}>{prefix_label}{name} ({n})</option>",
+                val = val, on = on, prefix_label = if prefix == "t:" { "Tag: " } else { "List: " },
+                name = esc(name), n = n
+            ));
+        }
+        s
+    }
+    let filter = filter.unwrap_or("");
+
+    let rows: String = contacts.iter().map(|c| {
+        let em = c["email"].as_str().unwrap_or("");
+        let nm = c["name"].as_str().unwrap_or("");
+        let ph = c["phone"].as_str().unwrap_or("");
+        let src = c["source"].as_str().unwrap_or("");
+        let (ls, ts) = labels.get(em).cloned().unwrap_or_default();
+        let lb: String = ls.iter().map(|x| format!("<span class='badge info'>{}</span>", esc(x))).collect();
+        let tb: String = ts.iter().map(|x| format!("<span class='badge ok'>{}</span>", esc(x))).collect();
+        let group_opts: String = lists.iter().map(|(id, name, _)| {
+            let has = labels.get(em).map(|(l, _)| l.contains(name)).unwrap_or(false);
+            let act = if has { "del" } else { "add" };
+            let txt = if has { format!("keluar dari {name}") } else { format!("masuk {name}") };
+            format!("<form class=inline-form method=post action='/admin/crm/link'><input type=hidden name=email value='{em}'><input type=hidden name=kind value=list><input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'><button class=btn-sm type=submit>{txt}</button></form>",
+                em = esc(em), id = id, act = act, txt = esc(&txt))
+        }).collect();
+        let tag_opts: String = tags.iter().map(|(id, name, _)| {
+            let has = labels.get(em).map(|(_, t)| t.contains(name)).unwrap_or(false);
+            let act = if has { "del" } else { "add" };
+            let txt = if has { format!("hapus tag {name}") } else { format!("tag {name}") };
+            format!("<form class=inline-form method=post action='/admin/crm/link'><input type=hidden name=email value='{em}'><input type=hidden name=kind value=tag><input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'><button class=btn-sm type=submit>{txt}</button></form>",
+                em = esc(em), id = id, act = act, txt = esc(&txt))
+        }).collect();
+        format!("<tr><td><b>{em}</b><div class=small>{nm}</div></td><td>{ph}<div class=small>{src}</div></td>\
+<td>{lb}{tb}</td><td><div class=actions>{group_opts}{tag_opts}<a class='btn-sm' href='/admin/crm/contact?email={em}'>edit</a>\
+<form class=inline-form method=post action='/admin/crm/contact/delete'><input type=hidden name=email value='{em}'>\
+<button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus kontak ini?')\">hapus</button></form></div></td></tr>",
+            em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src), lb = lb, tb = tb,
+            group_opts = group_opts, tag_opts = tag_opts)
+    }).collect();
+
+    let empty = if contacts.is_empty() {
+        "<div class='empty'><span class=ic>▤</span><b>Belum ada kontak.</b><div>Tambah kontak pertama lewat form di atas.</div></div>"
+    } else { "" };
+
+    let groups_html = |kind: &str, title: &str, groups: &[(i64, String, i64)]| {
+        let items: String = groups.iter().map(|(id, name, n)| {
+            format!("<div class=lesson-item><b>{name}</b> <span class=muted>({n} kontak)</span>\
+<form class=inline-form method=post action='/admin/crm/group/delete'><input type=hidden name=kind value='{kind}'>\
+<input type=hidden name=id value='{id}'><button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus {name}?')\">hapus</button></form></div>",
+                name = esc(name), n = n, kind = kind, id = id)
+        }).collect();
+        let placeholder = if kind == "tag" { "Nama tag baru" } else { "Nama list baru" };
+        format!("<div class=card><h3>{title}</h3>{items}\
+<form class=inline-form method=post action='/admin/crm/group/add'><input type=hidden name=kind value='{kind}'>\
+<input name=name placeholder='{placeholder}' required><button class=btn-sm type=submit>+ Tambah</button></form></div>",
+            title = title, items = items, kind = kind, placeholder = placeholder)
+    };
+
+    let body = format!(
+        "{sub}{note}\
+<div class=sec><div class=sec-h><h2>CRM Email — Kontak</h2><span class=see>{n} kontak tersimpan</span></div>\
+<div class=cards><div class=card><div class=sub>Total kontak</div><h3>{n}</h3></div>\
+<div class=card><div class=sub>List segmentasi</div><h3>{nl}</h3></div>\
+<div class=card><div class=sub>Tag</div><h3>{nt}</h3></div></div>\
+<div class=formcard><h3>Tambah / ubah kontak</h3>\
+<form class=formrow method=post action='/admin/crm/contact'>\
+<input name=email placeholder='email@contoh.com' type=email required>\
+<input name=name placeholder='Nama'>\
+<input name=phone placeholder='No. HP'>\
+<input name=source placeholder='Sumber (mis. workshop)'>\
+<button class=btn type=submit>Simpan kontak</button></form>\
+<p class=muted>Kontak dengan email yang sama akan diperbarui.</p></div>\
+<form class=filterform method=get action='/admin/crm'>\
+<select name=filter onchange='this.form.submit()'>\
+<option value=''>Semua kontak</option>{lo}{to}</select>\
+</form>{empty}\
+<div class=table-wrap><table class=tbl><thead>\
+<tr><th>Kontak</th><th>Kontak detail</th><th>List &amp; Tag</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>\
+<div class=sec><div class=sec-h><h2>Segmentasi</h2></div>\
+<div class=grid>{listbox}{tagbox}</div></div>",
+        sub = crate::design::admin_subnav("crm"), note = note(msg), n = contacts.len(),
+        nl = lists.len(), nt = tags.len(), lo = opts(lists, Some(filter), "l:"), to = opts(tags, Some(filter), "t:"),
+        empty = empty, rows = rows,
+        listbox = groups_html("list", "List", lists), tagbox = groups_html("tag", "Tag", tags)
+    );
+    shell_admin("Admin — CRM Email", &body, email)
+}
+
+/// Form edit satu kontak (dipakai saat klik "edit" dari tabel).
+pub fn crm_contact_edit(contact: &serde_json::Value, email: &str) -> String {
+    let em = contact["email"].as_str().unwrap_or("");
+    let nm = contact["name"].as_str().unwrap_or("");
+    let ph = contact["phone"].as_str().unwrap_or("");
+    let src = contact["source"].as_str().unwrap_or("");
+    let body = format!(
+        "{sub}<div class=pagehead><div><span class=tag>CRM Email</span><h1>Ubah Kontak</h1></div></div>\
+<div class=formcard><form method=post action='/admin/crm/contact'>\
+<input type=hidden name=orig value='{em}'>\
+<div class=field><label>Email</label><input name=email value='{em}' type=email required></div>\
+<div class=field><label>Nama</label><input name=name value='{nm}'></div>\
+<div class=field><label>No. HP</label><input name=phone value='{ph}'></div>\
+<div class=field><label>Sumber</label><input name=source value='{src}'></div>\
+<div class=actions><button class=btn type=submit>Simpan</button> <a class='ghost' href='/admin/crm'>Batal</a></div></form></div>",
+        sub = crate::design::admin_subnav("crm"), em = esc(em), nm = esc(nm), ph = esc(ph), src = esc(src)
+    );
+    shell_admin("Admin — Ubah Kontak", &body, email)
+}

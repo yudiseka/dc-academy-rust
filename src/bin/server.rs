@@ -1574,6 +1574,150 @@ async fn admin_access_save(
     redirect_to(&format!("/admin/access?email={}&msg={}", email, msg))
 }
 
+
+// ---- CRM Email (admin): kontak + list/tag. Tidak mengirim email. ----
+async fn admin_crm(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let filter = q.get("filter").cloned().unwrap_or_default();
+    let (list_id, tag_id) = if let Some(v) = filter.strip_prefix("l:") {
+        (v.parse::<i64>().ok(), None)
+    } else if let Some(v) = filter.strip_prefix("t:") {
+        (None, v.parse::<i64>().ok())
+    } else {
+        (None, None)
+    };
+    let contacts = s.db.crm_contacts(list_id, tag_id).await;
+    let labels = s.db.crm_labels().await;
+    let lists = s.db.crm_groups("list").await;
+    let tags = s.db.crm_groups("tag").await;
+    let msg = q.get("msg").map(|x| x.as_str());
+    Html(dc_academy_rust::admin_render::crm_page(
+        &contacts, &labels, &lists, &tags,
+        if filter.is_empty() { None } else { Some(&filter) }, msg,
+        &session_email(&s, &headers).await,
+    )).into_response()
+}
+
+async fn admin_crm_contact(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    let email = get("email").to_lowercase();
+    if !email.contains('@') || email.len() > 250 {
+        return redirect_to("/admin/crm?msg=email%20tidak%20valid");
+    }
+    let orig = get("orig");
+    if !orig.is_empty() && orig.to_lowercase() != email {
+        // email diubah: pindahkan ke email baru
+        if let Err(e) = s.db.crm_contact_put(&orig.to_lowercase(), "", "", "").await {
+            return redirect_to(&format!("/admin/crm?msg={}", urlencode(&e)));
+        }
+        let labels = s.db.crm_labels().await;
+        if let Some((ls, ts)) = labels.get(&orig) {
+            for name in ls {
+                if let Some((id, _, _)) = s.db.crm_groups("list").await.iter().find(|(_, n, _)| n == name) {
+                    let _ = s.db.crm_link(&email, "list", *id, true).await;
+                }
+            }
+            for name in ts {
+                if let Some((id, _, _)) = s.db.crm_groups("tag").await.iter().find(|(_, n, _)| n == name) {
+                    let _ = s.db.crm_link(&email, "tag", *id, true).await;
+                }
+            }
+        }
+        let _ = s.db.crm_contact_del(&orig.to_lowercase()).await;
+    }
+    match s.db.crm_contact_put(&email, &get("name"), &get("phone"), &get("source")).await {
+        Ok(_) => redirect_to("/admin/crm?msg=kontak%20disimpan"),
+        Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_crm_contact_edit(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
+    let contact = s.db.crm_contacts(None, None).await
+        .into_iter().find(|c| c["email"].as_str() == Some(email.as_str()))
+        .unwrap_or_else(|| serde_json::json!({ "email": email }));
+    Html(dc_academy_rust::admin_render::crm_contact_edit(
+        &contact, &session_email(&s, &headers).await,
+    )).into_response()
+}
+
+async fn admin_crm_contact_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
+    match s.db.crm_contact_del(&email).await {
+        Ok(_) => redirect_to("/admin/crm?msg=kontak%20dihapus"),
+        Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_crm_group_add(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let kind = f.get("kind").cloned().unwrap_or_default();
+    let name = f.get("name").cloned().unwrap_or_default().trim().to_string();
+    if name.is_empty() || (kind != "list" && kind != "tag") {
+        return redirect_to("/admin/crm?msg=nama%20kosong");
+    }
+    match s.db.crm_group_add(&kind, &name).await {
+        Ok(_) => redirect_to("/admin/crm?msg=grup%20ditambah"),
+        Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_crm_group_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let kind = f.get("kind").cloned().unwrap_or_default();
+    let id = f.get("id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    match s.db.crm_group_del(&kind, id).await {
+        Ok(_) => redirect_to("/admin/crm?msg=grup%20dihapus"),
+        Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_crm_link(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
+    let kind = f.get("kind").cloned().unwrap_or_default();
+    let id = f.get("id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let add = f.get("act").map(|x| x == "add").unwrap_or(false);
+    if email.is_empty() || id == 0 || (kind != "list" && kind != "tag") {
+        return redirect_to("/admin/crm?msg=data%20tidak%20lengkap");
+    }
+    match s.db.crm_link(&email, &kind, id, add).await {
+        Ok(_) => redirect_to("/admin/crm?msg=segmentasi%20diubah"),
+        Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
@@ -1654,6 +1798,12 @@ async fn main() {
         .route("/progress", get(progress_json))
         .route("/admin", get(admin_dashboard))
         .route("/admin/users", get(admin_users))
+        .route("/admin/crm", get(admin_crm))
+        .route("/admin/crm/contact", get(admin_crm_contact_edit).post(admin_crm_contact))
+        .route("/admin/crm/contact/delete", post(admin_crm_contact_delete))
+        .route("/admin/crm/group/add", post(admin_crm_group_add))
+        .route("/admin/crm/group/delete", post(admin_crm_group_delete))
+        .route("/admin/crm/link", post(admin_crm_link))
         .route("/admin/quiz-scores", get(admin_quiz_scores))
         .route("/admin/user/new", get(admin_user_new))
         .route("/admin/user/edit", get(admin_user_edit))

@@ -13,16 +13,31 @@ async fn main() {
     let db = Db::connect(&url).await.expect("connect DB");
 
     let users = db.user_list().await;
-    let targets: Vec<String> = users.iter()
+    let targets: Vec<String> = users
+        .iter()
         .filter_map(|u| {
             let email = u.get("email")?.as_str()?.to_string();
             let role = u.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-            if role == "admin" { None } else { Some(email) }
-        }).collect();
+            if role == "admin" {
+                None
+            } else {
+                Some(email)
+            }
+        })
+        .collect();
     let n_admin = users.len() - targets.len();
-    println!("DRY-RUN: {} user akan direset (role != admin), {} admin tidak disentuh, password='{}'",
-             targets.len(), n_admin, NEW_PASS);
-    if !apply { for e in targets.iter().take(6) { println!("  {e}"); } return; }
+    println!(
+        "DRY-RUN: {} user akan direset (role != admin), {} admin tidak disentuh, password='{}'",
+        targets.len(),
+        n_admin,
+        NEW_PASS
+    );
+    if !apply {
+        for e in targets.iter().take(6) {
+            println!("  {e}");
+        }
+        return;
+    }
 
     let hash = hash_password(NEW_PASS).expect("hash");
     let mut ok = 0usize;

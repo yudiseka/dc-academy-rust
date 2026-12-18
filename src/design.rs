@@ -66,7 +66,7 @@ button{font-family:inherit}
 a.linkbtn{font-weight:700;font-size:14px}
 
 /* Badge & status */
-.badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:800;background:#eef1f5;color:var(--muted)}
+.badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:800;background:#eef1f5;color:var(--muted);white-space:nowrap}
 .badge.ok{background:var(--ok-bg);color:var(--ok)}
 .badge.warn{background:var(--warn-bg);color:var(--warn)}
 .badge.info{background:var(--info-bg);color:var(--info)}
@@ -221,6 +221,7 @@ pub fn breadcrumb(items: &[(&str, String)]) -> String {
 pub fn admin_subnav(active: &str) -> String {
     let items = [
         ("users", "/admin", "User"),
+        ("crm", "/admin/crm", "CRM Email"),
         ("access", "/admin/access", "Akses"),
         ("courses", "/admin/courses", "Course"),
         ("content", "/admin/content", "Isi Course"),

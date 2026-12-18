@@ -113,7 +113,8 @@ pub fn load_courses(root: &str, products: &[Product]) -> Catalog {
             };
             lessons.push(crate::course::Lesson {
                 id: l.id,
-                title: l.title
+                title: l
+                    .title
                     .replace("&amp;", "&")
                     .replace("&#038;", "&")
                     .replace("&quot;", "\"")
