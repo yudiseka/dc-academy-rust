@@ -1,0 +1,462 @@
+{
+  "lists": [
+    {
+      "id": 7,
+      "name": "Client Main Service",
+      "slug": "client-main-service",
+      "count": 2
+    },
+    {
+      "id": 6,
+      "name": "Middle Product",
+      "slug": "middle-product",
+      "count": 33
+    },
+    {
+      "id": 5,
+      "name": "Front End",
+      "slug": "front-end",
+      "count": 275
+    },
+    {
+      "id": 4,
+      "name": "Lead Magnet",
+      "slug": "lead-magnet",
+      "count": 255
+    },
+    {
+      "id": 3,
+      "name": "Lead Main Service",
+      "slug": "lead-main-service",
+      "count": 495
+    },
+    {
+      "id": 2,
+      "name": "Pajak",
+      "slug": "pajak",
+      "count": 1094
+    },
+    {
+      "id": 1,
+      "name": "Sistemasi",
+      "slug": "sistemasi",
+      "count": 1130
+    }
+  ],
+  "tags": [
+    {
+      "id": 607,
+      "name": "Klien (Pembeli)",
+      "slug": "e0426-pasu3",
+      "count": 485
+    },
+    {
+      "id": 606,
+      "name": "RE_Start",
+      "slug": "re_start",
+      "count": 3220
+    },
+    {
+      "id": 605,
+      "name": "NUR_Tax",
+      "slug": "nur_tax",
+      "count": 0
+    },
+    {
+      "id": 604,
+      "name": "NUR_Finance",
+      "slug": "nur_finance",
+      "count": 0
+    },
+    {
+      "id": 603,
+      "name": "NUR_SOP",
+      "slug": "nur_sop",
+      "count": 0
+    },
+    {
+      "id": 602,
+      "name": "RE_Handover",
+      "slug": "re_handover",
+      "count": 0
+    },
+    {
+      "id": 601,
+      "name": "GOAL_Improve_Finance",
+      "slug": "goal_improve_finance",
+      "count": 0
+    },
+    {
+      "id": 600,
+      "name": "GOAL_Improve_System",
+      "slug": "goal_improve_system",
+      "count": 0
+    },
+    {
+      "id": 599,
+      "name": "INT_Business_System",
+      "slug": "int_business_system",
+      "count": 0
+    },
+    {
+      "id": 598,
+      "name": "INT_HR",
+      "slug": "int_hr",
+      "count": 0
+    },
+    {
+      "id": 597,
+      "name": "INT_Tax",
+      "slug": "int_tax",
+      "count": 0
+    },
+    {
+      "id": 596,
+      "name": "INT_Finance",
+      "slug": "int_finance",
+      "count": 1
+    },
+    {
+      "id": 595,
+      "name": "INT_SOP",
+      "slug": "int_sop",
+      "count": 0
+    },
+    {
+      "id": 594,
+      "name": "RE_Grade_C",
+      "slug": "re_grade_c",
+      "count": 0
+    },
+    {
+      "id": 593,
+      "name": "RE_Grade_B",
+      "slug": "re_grade_b",
+      "count": 0
+    },
+    {
+      "id": 592,
+      "name": "RE_Grade_A",
+      "slug": "re_grade_a",
+      "count": 0
+    },
+    {
+      "id": 591,
+      "name": "RE_Unresponsive",
+      "slug": "re_unresponsive",
+      "count": 3219
+    },
+    {
+      "id": 590,
+      "name": "RE_Responded",
+      "slug": "re_responded",
+      "count": 1
+    },
+    {
+      "id": 589,
+      "name": "RE_Sent",
+      "slug": "re_sent",
+      "count": 3220
+    },
+    {
+      "id": 588,
+      "name": "Masalah Level 5",
+      "slug": "masalah-level-5",
+      "count": 0
+    },
+    {
+      "id": 587,
+      "name": "Masalah Level 4",
+      "slug": "masalah-level-4",
+      "count": 0
+    },
+    {
+      "id": 586,
+      "name": "Masalah Level 3",
+      "slug": "masalah-level-3",
+      "count": 0
+    },
+    {
+      "id": 585,
+      "name": "Masalah Level 2",
+      "slug": "masalah-level-2",
+      "count": 0
+    },
+    {
+      "id": 584,
+      "name": "Masalah Level 1",
+      "slug": "masalah-level-1",
+      "count": 0
+    },
+    {
+      "id": 583,
+      "name": "Email Pasif",
+      "slug": "email-pasif",
+      "count": 0
+    },
+    {
+      "id": 582,
+      "name": "Email Aktif",
+      "slug": "email-aktif",
+      "count": 316
+    },
+    {
+      "id": 581,
+      "name": "Lead Main Service",
+      "slug": "lead-main-service",
+      "count": 16
+    },
+    {
+      "id": 580,
+      "name": "Workshop Fraud : 28 Celah Fraud dalam Perusahaan dari Pengalaman 15 Tahun Menjadi Konsultan",
+      "slug": "workshop-fraud-:-28-celah-fraud-dalam-perusahaan-dari-pengalaman-15-tahun-menjadi-konsultan",
+      "count": 1
+    },
+    {
+      "id": 579,
+      "name": "Workshop Pajak : Strategi Meloloskan DENDA PAJAK RATUSAN JUTA Dengan LEGAL",
+      "slug": "workshop-pajak-:-strategi-meloloskan-denda-pajak-ratusan-juta-dengan-legal",
+      "count": 7
+    },
+    {
+      "id": 578,
+      "name": "Live Q&A BSM",
+      "slug": "live-q&a-bsm",
+      "count": 0
+    },
+    {
+      "id": 577,
+      "name": "Live Q&A TAM",
+      "slug": "live-q&a-tam",
+      "count": 9
+    },
+    {
+      "id": 576,
+      "name": "HR Meet & Talk",
+      "slug": "hr-meet-&-talk",
+      "count": 2
+    },
+    {
+      "id": 37,
+      "name": "Course Bizplore: 101 Studi Kasus dalam Pengelolaan Perusahaan",
+      "slug": "course-bizplore:-101-studi-kasus-dalam-pengelolaan-perusahaan",
+      "count": 12
+    },
+    {
+      "id": 36,
+      "name": "Lead Magnet Pelatihan Pengisian Coretax untuk Orang Pribadi",
+      "slug": "lead-magnet-pelatihan-pengisian-coretax-untuk-orang-pribadi",
+      "count": 11
+    },
+    {
+      "id": 35,
+      "name": "Lead Magnet Tax Assessment",
+      "slug": "lead-magnet-tax-assessment",
+      "count": 28
+    },
+    {
+      "id": 34,
+      "name": "Lead Magnet Komunitas Biznisup",
+      "slug": "lead-magnet-komunitas-biznisup",
+      "count": 81
+    },
+    {
+      "id": 33,
+      "name": "Lead Magnet Checklist SOP",
+      "slug": "lead-magnet-checklist-sop",
+      "count": 189
+    },
+    {
+      "id": 32,
+      "name": "Lead Magnet Aktualisasi Data Pajak",
+      "slug": "lead-magnet-aktualisasi-data-pajak",
+      "count": 33
+    },
+    {
+      "id": 31,
+      "name": "Lead Magnet 10 Kunci Sukses SOP",
+      "slug": "lead-magnet-10-kunci-sukses-sop",
+      "count": 62
+    },
+    {
+      "id": 30,
+      "name": "Course Panduan Praktis Coretax Dari Persiapan Data Hingga Pelaporan Pajak",
+      "slug": "course-panduan-praktis-coretax-dari-persiapan-data-hingga-pelaporan-pajak",
+      "count": 9
+    },
+    {
+      "id": 29,
+      "name": "Buku Strategi Mengelola Bisnis Tanpa Stres",
+      "slug": "buku-strategi-mengelola-bisnis-tanpa-stres",
+      "count": 168
+    },
+    {
+      "id": 28,
+      "name": "Course Mahir Accounting Dalam 30 Hari",
+      "slug": "course-mahir-accounting-dalam-30-hari",
+      "count": 94
+    },
+    {
+      "id": 27,
+      "name": "Course Membangun Sistem Bisnis Kuliner Siap Buka Cabang Dalam 60 Hari",
+      "slug": "course-membangun-sistem-bisnis-kuliner-siap-buka-cabang-dalam-60-hari",
+      "count": 2
+    },
+    {
+      "id": 26,
+      "name": "Course Accurate Software Mastery",
+      "slug": "course-accurate-software-mastery",
+      "count": 4
+    },
+    {
+      "id": 25,
+      "name": "Course Accurate Online Mastery",
+      "slug": "course-accurate-online-mastery",
+      "count": 31
+    },
+    {
+      "id": 24,
+      "name": "Course Mahir Menilai & Menganalisa Keuangan Perusahaan",
+      "slug": "course-mahir-menilai-&-menganalisa-keuangan-perusahaan",
+      "count": 19
+    },
+    {
+      "id": 23,
+      "name": "Tool Business Checkup Tools",
+      "slug": "tool-business-checkup-tools",
+      "count": 127
+    },
+    {
+      "id": 22,
+      "name": "Course Sistemasi Bisnis Retail",
+      "slug": "course-sistemasi-bisnis-retail",
+      "count": 22
+    },
+    {
+      "id": 21,
+      "name": "Course Mahir Pajak UMKM dalam 21 Hari",
+      "slug": "course-mahir-pajak-umkm-dalam-21-hari",
+      "count": 494
+    },
+    {
+      "id": 20,
+      "name": "Course Sistemasi Bisnis Manufaktur",
+      "slug": "course-sistemasi-bisnis-manufaktur",
+      "count": 0
+    },
+    {
+      "id": 19,
+      "name": "Course Template SOP Siap Pakai",
+      "slug": "course-template-sop-siap-pakai",
+      "count": 77
+    },
+    {
+      "id": 18,
+      "name": "Course Mahir Menyusun KPI Perusahaan",
+      "slug": "course-mahir-menyusun-kpi-perusahaan",
+      "count": 25
+    },
+    {
+      "id": 17,
+      "name": "Course Sistemasi Bisnis Grosir",
+      "slug": "course-sistemasi-bisnis-grosir",
+      "count": 0
+    },
+    {
+      "id": 16,
+      "name": "Course Top Managers Mindset & Competency",
+      "slug": "course-top-managers-mindset-&-competency",
+      "count": 3
+    },
+    {
+      "id": 15,
+      "name": "Course Warehouse Management System Mastery",
+      "slug": "course-warehouse-management-system-mastery",
+      "count": 1
+    },
+    {
+      "id": 14,
+      "name": "Course Strategi Terhindari dari Pemeriksaan Pajak (SP2DK)",
+      "slug": "course-strategi-terhindari-dari-pemeriksaan-pajak-(sp2dk)",
+      "count": 11
+    },
+    {
+      "id": 13,
+      "name": "Course Optimalisasi Pengelolaan Cash Flow Bisnis Efektif",
+      "slug": "course-optimalisasi-pengelolaan-cash-flow-bisnis-efektif",
+      "count": 4
+    },
+    {
+      "id": 12,
+      "name": "Course TAXplore: 101 Studi Kasus Perpajakan Agar Lapor Aman",
+      "slug": "course-taxplore:-101-studi-kasus-perpajakan-agar-lapor-aman",
+      "count": 6
+    },
+    {
+      "id": 11,
+      "name": "Course Audit Mastery: Secure Your Business Amplify Your Profits",
+      "slug": "course-audit-mastery:-secure-your-business-amplify-your-profits",
+      "count": 5
+    },
+    {
+      "id": 10,
+      "name": "Course ISO 9001 Fast Track : Panduan Lengkap Sistemasi Bisnis Bertaraf Internasional",
+      "slug": "course-iso-9001-fast-track-:-panduan-lengkap-sistemasi-bisnis-bertaraf-internasional",
+      "count": 1
+    },
+    {
+      "id": 9,
+      "name": "Course Anti-Fraud for Business Security",
+      "slug": "course-anti-fraud-for-business-security",
+      "count": 3
+    },
+    {
+      "id": 8,
+      "name": "Member Tax Advisory Membership",
+      "slug": "member-tax-advisory-membership",
+      "count": 57
+    },
+    {
+      "id": 7,
+      "name": "Member Business System Mentoring",
+      "slug": "member-business-system-mentoring",
+      "count": 35
+    },
+    {
+      "id": 6,
+      "name": "Lead Magnet Tes Stres",
+      "slug": "lead-magnet-tes-stres",
+      "count": 16
+    },
+    {
+      "id": 5,
+      "name": "Lead Magnet Tes Aman Pajak",
+      "slug": "lead-magnet-tes-aman-pajak",
+      "count": 37
+    },
+    {
+      "id": 4,
+      "name": "Webinar CEO Eagle Eye",
+      "slug": "webinar-ceo-eagle-eye",
+      "count": 332
+    },
+    {
+      "id": 3,
+      "name": "Webinar Tax Planning Mastery",
+      "slug": "webinar-tax-planning-mastery",
+      "count": 327
+    },
+    {
+      "id": 2,
+      "name": "Lead Magnet Trial Mahir Pajak",
+      "slug": "lead-magnet-trial-mahir-pajak",
+      "count": 219
+    },
+    {
+      "id": 1,
+      "name": "Lead Magnet ProfitScale Diagnostic",
+      "slug": "lead-magnet-profitscale-diagnostic",
+      "count": 13
+    }
+  ]
+}
