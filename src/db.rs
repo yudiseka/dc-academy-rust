@@ -10,8 +10,12 @@ pub struct Db {
     pool: Pool,
 }
 
-fn s(row: &Row, i: usize) -> String { row.get::<String, usize>(i).unwrap_or_default() }
-fn i32v(row: &Row, i: usize) -> i32 { row.get::<i32, usize>(i).unwrap_or(0) }
+fn s(row: &Row, i: usize) -> String {
+    row.get::<String, usize>(i).unwrap_or_default()
+}
+fn i32v(row: &Row, i: usize) -> i32 {
+    row.get::<i32, usize>(i).unwrap_or(0)
+}
 fn i64v(row: &Row, i: usize) -> i64 {
     row.get::<i64, usize>(i)
         .or_else(|| row.get::<i32, usize>(i).map(|v| v as i64))
@@ -30,14 +34,21 @@ impl Db {
     pub async fn connect(url: &str) -> Result<Self, String> {
         let opts = mysql_async::Opts::from_url(url).map_err(|e| format!("DB url: {e}"))?;
         let pool = Pool::new(opts);
-        let mut conn = pool.get_conn().await.map_err(|e| format!("DB connect: {e}"))?;
-        conn.query_drop("SELECT 1").await.map_err(|e| format!("DB ping: {e}"))?;
+        let mut conn = pool
+            .get_conn()
+            .await
+            .map_err(|e| format!("DB connect: {e}"))?;
+        conn.query_drop("SELECT 1")
+            .await
+            .map_err(|e| format!("DB ping: {e}"))?;
         drop(conn);
         let db = Self { pool };
         db.init().await?;
         Ok(db)
     }
-    pub async fn connect_insecure(url: &str) -> Result<Self, String> { Self::connect(url).await }
+    pub async fn connect_insecure(url: &str) -> Result<Self, String> {
+        Self::connect(url).await
+    }
 
     async fn init(&self) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
@@ -58,14 +69,19 @@ impl Db {
             conn.query_drop(stmt).await.map_err(|e| format!("DB init: {e}"))?;
         }
         for (tbl, idx, cols) in [
-            ("dc_certificates", "dc_cert_email_idx", "(email, course_slug)"),
+            (
+                "dc_certificates",
+                "dc_cert_email_idx",
+                "(email, course_slug)",
+            ),
             ("dc_watch", "dc_watch_week_idx", "(week)"),
         ] {
             let q = format!("SELECT COUNT(1) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{tbl}' AND INDEX_NAME='{idx}'");
             let n: u64 = conn.query_first(q).await.ok().flatten().unwrap_or(0);
             if n == 0 {
                 conn.query_drop(format!("CREATE INDEX {idx} ON {tbl}{cols}"))
-                    .await.map_err(|e| format!("DB index: {e}"))?;
+                    .await
+                    .map_err(|e| format!("DB index: {e}"))?;
             }
         }
         Ok(())
@@ -74,15 +90,24 @@ impl Db {
     pub async fn client_query_allowed(&self) -> Result<Vec<String>, String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.query("SELECT email FROM dc_allowed_email ORDER BY email")
-            .await.map(|rows: Vec<Row>| rows.iter().map(|r| s(r, 0)).collect())
+            .await
+            .map(|rows: Vec<Row>| rows.iter().map(|r| s(r, 0)).collect())
             .map_err(|e| e.to_string())
     }
 
     pub async fn email_allowed(&self, email: &str) -> bool {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return false };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
         conn.exec_first::<u8, _, _>(
-            "SELECT 1 FROM dc_allowed_email WHERE lower(email)=lower(?)", (email,)
-        ).await.ok().flatten().is_some()
+            "SELECT 1 FROM dc_allowed_email WHERE lower(email)=lower(?)",
+            (email,),
+        )
+        .await
+        .ok()
+        .flatten()
+        .is_some()
     }
 
     pub async fn session_put(&self, sid: &str, email: &str) -> Result<(), String> {
@@ -93,12 +118,17 @@ impl Db {
     }
     pub async fn session_delete(&self, sid: &str) {
         if let Ok(mut conn) = self.pool.get_conn().await {
-            let _ = conn.exec_drop("DELETE FROM dc_sessions WHERE sid=?", (sid,)).await;
+            let _ = conn
+                .exec_drop("DELETE FROM dc_sessions WHERE sid=?", (sid,))
+                .await;
         }
     }
     pub async fn session_email(&self, sid: &str) -> Option<String> {
         let mut conn = self.pool.get_conn().await.ok()?;
-        conn.exec_first("SELECT email FROM dc_sessions WHERE sid=?", (sid,)).await.ok().flatten()
+        conn.exec_first("SELECT email FROM dc_sessions WHERE sid=?", (sid,))
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn progress_get(&self, email: &str) -> Value {
@@ -106,7 +136,10 @@ impl Db {
             Ok(c) => c,
             Err(_) => return serde_json::json!({"completed": [], "quiz_scores": {}}),
         };
-        match conn.exec_first::<Row, _, _>("SELECT data FROM dc_progress WHERE email=?", (email,)).await {
+        match conn
+            .exec_first::<Row, _, _>("SELECT data FROM dc_progress WHERE email=?", (email,))
+            .await
+        {
             Ok(Some(r)) => jsonv(&r, 0),
             _ => serde_json::json!({"completed": [], "quiz_scores": {}}),
         }
@@ -119,14 +152,23 @@ impl Db {
             (email, raw)).await.map_err(|e| e.to_string())
     }
     pub async fn progress_all(&self) -> Vec<(String, Value)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query("SELECT email,data FROM dc_progress").await {
             Ok(rows) => rows.iter().map(|r| (s(r, 0), jsonv(r, 1))).collect(),
             Err(_) => vec![],
         }
     }
 
-    pub async fn watch_add(&self, email: &str, video_id: &str, week: &str, delta: i32) -> Result<(), String> {
+    pub async fn watch_add(
+        &self,
+        email: &str,
+        video_id: &str,
+        week: &str,
+        delta: i32,
+    ) -> Result<(), String> {
         let d = delta.clamp(0, 60);
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop(
@@ -134,27 +176,52 @@ impl Db {
             (email, video_id, week, d)).await.map_err(|e| e.to_string())
     }
     pub async fn watch_all(&self) -> Vec<(String, String, String, i64)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query("SELECT email,week,video_id,CAST(SUM(seconds) AS SIGNED) FROM dc_watch GROUP BY email,week,video_id ORDER BY week DESC,email,video_id").await {
             Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3))).collect(),
             Err(_) => vec![],
         }
     }
-    pub async fn watch_by_filter(&self, emails: Option<&[String]>, courses: Option<&[String]>) -> Vec<(String, String, String, i64)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        let mut sql = String::from("SELECT email,week,video_id,CAST(SUM(seconds) AS SIGNED) FROM dc_watch WHERE 1=1");
+    pub async fn watch_by_filter(
+        &self,
+        emails: Option<&[String]>,
+        courses: Option<&[String]>,
+    ) -> Vec<(String, String, String, i64)> {
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        let mut sql = String::from(
+            "SELECT email,week,video_id,CAST(SUM(seconds) AS SIGNED) FROM dc_watch WHERE 1=1",
+        );
         let mut params: Vec<String> = Vec::new();
-        if let Some(es) = emails { if !es.is_empty() {
-            sql.push_str(&format!(" AND email IN ({})", vec!["?"; es.len()].join(",")));
-            params.extend(es.iter().cloned());
-        }}
-        if let Some(cs) = courses { if !cs.is_empty() {
-            sql.push_str(&format!(" AND video_id IN ({})", vec!["?"; cs.len()].join(",")));
-            params.extend(cs.iter().cloned());
-        }}
+        if let Some(es) = emails {
+            if !es.is_empty() {
+                sql.push_str(&format!(
+                    " AND email IN ({})",
+                    vec!["?"; es.len()].join(",")
+                ));
+                params.extend(es.iter().cloned());
+            }
+        }
+        if let Some(cs) = courses {
+            if !cs.is_empty() {
+                sql.push_str(&format!(
+                    " AND video_id IN ({})",
+                    vec!["?"; cs.len()].join(",")
+                ));
+                params.extend(cs.iter().cloned());
+            }
+        }
         sql.push_str(" GROUP BY email,week,video_id ORDER BY week DESC,email,video_id");
         match conn.exec::<Row, _, _>(&sql, params).await {
-            Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3))).collect(),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3)))
+                .collect(),
             Err(_) => vec![],
         }
     }
@@ -163,11 +230,19 @@ impl Db {
     pub async fn user_get(&self, email: &str) -> Option<(String, String, bool)> {
         let mut conn = self.pool.get_conn().await.ok()?;
         conn.exec_first::<Row, _, _>(
-            "SELECT pass_hash,role,active FROM dc_users WHERE lower(email)=lower(?)", (email,)
-        ).await.ok().flatten().map(|r| (s(&r, 0), s(&r, 1), boolv(&r, 2)))
+            "SELECT pass_hash,role,active FROM dc_users WHERE lower(email)=lower(?)",
+            (email,),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (s(&r, 0), s(&r, 1), boolv(&r, 2)))
     }
     pub async fn user_list(&self) -> Vec<serde_json::Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query(
             "SELECT u.email,u.role,u.active,CAST(COUNT(uc.course_slug) AS SIGNED) FROM dc_users u LEFT JOIN dc_user_courses uc ON uc.email=u.email GROUP BY u.email,u.role,u.active ORDER BY u.email").await
         {
@@ -178,27 +253,58 @@ impl Db {
         }
     }
     pub async fn login_attempt_get(&self, email: &str) -> (i32, i64) {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (0, 0) };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return (0, 0),
+        };
         conn.exec_first::<Row, _, _>(
-            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?", (email.to_lowercase(),)
-        ).await.ok().flatten().map(|r| (i32v(&r, 0), i64v(&r, 1))).unwrap_or((0, 0))
+            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?",
+            (email.to_lowercase(),),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (i32v(&r, 0), i64v(&r, 1)))
+        .unwrap_or((0, 0))
     }
     pub async fn login_attempt_fail(&self, email: &str, limit: i32, lock_secs: i64) -> (i32, i64) {
         let now = crate::auth::now_secs() as i64;
         let em = email.to_lowercase();
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (limit, now + lock_secs) };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return (limit, now + lock_secs),
+        };
         let upsert = "INSERT INTO dc_login_attempt(email,fails,locked_until,updated_at) VALUES(?,1,0,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE fails=CASE WHEN locked_until>? THEN fails ELSE fails+1 END, locked_until=CASE WHEN fails+1>=? THEN ?+? ELSE 0 END, updated_at=CURRENT_TIMESTAMP";
-        let _ = conn.exec_drop(upsert, (em.clone(), now, limit, now, lock_secs)).await;
+        let _ = conn
+            .exec_drop(upsert, (em.clone(), now, limit, now, lock_secs))
+            .await;
         conn.exec_first::<Row, _, _>(
-            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?", (em,)
-        ).await.ok().flatten().map(|r| (i32v(&r, 0), i64v(&r, 1))).unwrap_or((limit, now + lock_secs))
+            "SELECT fails,locked_until FROM dc_login_attempt WHERE email=?",
+            (em,),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (i32v(&r, 0), i64v(&r, 1)))
+        .unwrap_or((limit, now + lock_secs))
     }
     pub async fn login_attempt_reset(&self, email: &str) {
         if let Ok(mut conn) = self.pool.get_conn().await {
-            let _ = conn.exec_drop("DELETE FROM dc_login_attempt WHERE email=?", (email.to_lowercase(),)).await;
+            let _ = conn
+                .exec_drop(
+                    "DELETE FROM dc_login_attempt WHERE email=?",
+                    (email.to_lowercase(),),
+                )
+                .await;
         }
     }
-    pub async fn user_put(&self, email: &str, hash: &str, role: &str, active: bool) -> Result<(), String> {
+    pub async fn user_put(
+        &self,
+        email: &str,
+        hash: &str,
+        role: &str,
+        active: bool,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop(
             "INSERT INTO dc_users(email,pass_hash,role,active) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE pass_hash=CASE WHEN ?='' THEN pass_hash ELSE ? END, role=VALUES(role),active=VALUES(active)",
@@ -206,23 +312,51 @@ impl Db {
     }
     pub async fn user_del(&self, email: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_users WHERE lower(email)=lower(?)", (email,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_users WHERE lower(email)=lower(?)", (email,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn course_override_all(&self) -> Vec<(String, String, String, String, bool)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        match conn.query("SELECT slug,title,sku,lessons_json,active FROM dc_course_override ORDER BY slug").await {
-            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1),s(r,2),s(r,3),boolv(r,4))).collect(),
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        match conn
+            .query(
+                "SELECT slug,title,sku,lessons_json,active FROM dc_course_override ORDER BY slug",
+            )
+            .await
+        {
+            Ok(rows) => rows
+                .iter()
+                .map(|r| (s(r, 0), s(r, 1), s(r, 2), s(r, 3), boolv(r, 4)))
+                .collect(),
             Err(_) => vec![],
         }
     }
-    pub async fn course_override_get(&self, slug: &str) -> Option<(String, String, String, String, bool)> {
+    pub async fn course_override_get(
+        &self,
+        slug: &str,
+    ) -> Option<(String, String, String, String, bool)> {
         let mut conn = self.pool.get_conn().await.ok()?;
         conn.exec_first::<Row, _, _>(
-            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override WHERE slug=?", (slug,)
-        ).await.ok().flatten().map(|r| (s(&r,0),s(&r,1),s(&r,2),s(&r,3),boolv(&r,4)))
+            "SELECT slug,title,sku,lessons_json,active FROM dc_course_override WHERE slug=?",
+            (slug,),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (s(&r, 0), s(&r, 1), s(&r, 2), s(&r, 3), boolv(&r, 4)))
     }
-    pub async fn course_override_put(&self, slug: &str, title: &str, sku: &str, lessons_json: &str, active: bool) -> Result<(), String> {
+    pub async fn course_override_put(
+        &self,
+        slug: &str,
+        title: &str,
+        sku: &str,
+        lessons_json: &str,
+        active: bool,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop(
             "INSERT INTO dc_course_override(slug,title,sku,lessons_json,active) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),sku=VALUES(sku),lessons_json=VALUES(lessons_json),active=VALUES(active),updated_at=CURRENT_TIMESTAMP",
@@ -230,66 +364,155 @@ impl Db {
     }
     pub async fn course_override_del(&self, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_course_override WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_course_override WHERE slug=?", (slug,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn assign_list(&self) -> Vec<(String, String)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        match conn.query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug").await {
-            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1))).collect(), Err(_) => vec![],
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        match conn
+            .query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug")
+            .await
+        {
+            Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1))).collect(),
+            Err(_) => vec![],
         }
     }
     pub async fn assign_add(&self, email: &str, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("INSERT IGNORE INTO dc_user_courses(email,course_slug) VALUES(?,?)",
-            (email.to_lowercase(), slug)).await.map_err(|e| e.to_string())
+        conn.exec_drop(
+            "INSERT IGNORE INTO dc_user_courses(email,course_slug) VALUES(?,?)",
+            (email.to_lowercase(), slug),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
     pub async fn assign_del(&self, email: &str, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?",
-            (email, slug)).await.map_err(|e| e.to_string())
+        conn.exec_drop(
+            "DELETE FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?",
+            (email, slug),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
     pub async fn assigned(&self, email: &str, slug: &str) -> bool {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return false };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
         conn.exec_first::<u8, _, _>(
-            "SELECT 1 FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?", (email, slug)
-        ).await.ok().flatten().is_some()
+            "SELECT 1 FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?",
+            (email, slug),
+        )
+        .await
+        .ok()
+        .flatten()
+        .is_some()
     }
 
     pub async fn course_meta_all(&self) -> Vec<(String, String, String, bool)> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        match conn.query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug").await {
-            Ok(rows) => rows.iter().map(|r| (s(r,0),s(r,1),s(r,2),boolv(r,3))).collect(), Err(_) => vec![],
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        match conn
+            .query("SELECT slug,title,sku,active FROM dc_courses ORDER BY slug")
+            .await
+        {
+            Ok(rows) => rows
+                .iter()
+                .map(|r| (s(r, 0), s(r, 1), s(r, 2), boolv(r, 3)))
+                .collect(),
+            Err(_) => vec![],
         }
     }
-    pub async fn course_meta_put(&self, slug: &str, title: &str, active: bool) -> Result<(), String> {
+    /// 10 course dengan peserta terbanyak (proxy "paling banyak ditonton").
+    /// `dc_watch` hanya mencatat detik video per email dan di dev cuma 2 baris,
+    /// sehingga agregat enrollment adalah sinyal yang jujur untuk ranking.
+    pub async fn top_courses(&self, limit: u32) -> Vec<(String, String, String, i64)> {
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        match conn
+            .query(format!(
+                "SELECT c.slug,c.title,c.sku,COUNT(u.email) AS n \
+             FROM dc_courses c JOIN dc_user_courses u ON u.course_slug=c.slug \
+             WHERE c.active=1 GROUP BY c.slug,c.title,c.sku \
+             ORDER BY n DESC,c.slug LIMIT {}",
+                limit
+            ))
+            .await
+        {
+            Ok(rows) => rows
+                .iter()
+                .map(|r| (s(r, 0), s(r, 1), s(r, 2), i64v(r, 3)))
+                .collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn course_meta_put(
+        &self,
+        slug: &str,
+        title: &str,
+        active: bool,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop("INSERT INTO dc_courses(slug,title,active) VALUES(?,?,?) ON DUPLICATE KEY UPDATE title=VALUES(title),active=VALUES(active),updated_at=CURRENT_TIMESTAMP",
             (slug, title, active as i8)).await.map_err(|e| e.to_string())
     }
     pub async fn course_meta_del(&self, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_courses WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_courses WHERE slug=?", (slug,))
+            .await
+            .map_err(|e| e.to_string())
     }
     pub async fn course_tombstone(&self, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("INSERT IGNORE INTO dc_course_deleted(slug) VALUES(?)", (slug,)).await.map_err(|e| e.to_string())
+        conn.exec_drop(
+            "INSERT IGNORE INTO dc_course_deleted(slug) VALUES(?)",
+            (slug,),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
     pub async fn course_untombstone(&self, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_course_deleted WHERE slug=?", (slug,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_course_deleted WHERE slug=?", (slug,))
+            .await
+            .map_err(|e| e.to_string())
     }
     pub async fn course_deleted(&self) -> std::collections::HashSet<String> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return std::collections::HashSet::new() };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return std::collections::HashSet::new(),
+        };
         match conn.query("SELECT slug FROM dc_course_deleted").await {
-            Ok(rows) => rows.iter().map(|r| s(r,0)).collect(), Err(_) => std::collections::HashSet::new(),
+            Ok(rows) => rows.iter().map(|r| s(r, 0)).collect(),
+            Err(_) => std::collections::HashSet::new(),
         }
     }
 
-    pub async fn cert_put(&self, code: &str, email: &str, slug: &str, issued: i64) -> Result<(), String> {
+    pub async fn cert_put(
+        &self,
+        code: &str,
+        email: &str,
+        slug: &str,
+        issued: i64,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("INSERT IGNORE INTO dc_certificates(code,email,course_slug,issued_at) VALUES(?,?,?,?)",
-            (code, email, slug, issued)).await.map_err(|e| e.to_string())
+        conn.exec_drop(
+            "INSERT IGNORE INTO dc_certificates(code,email,course_slug,issued_at) VALUES(?,?,?,?)",
+            (code, email, slug, issued),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
     pub async fn cert_get(&self, email: &str, slug: &str) -> Option<Value> {
         let mut conn = self.pool.get_conn().await.ok()?;
@@ -299,9 +522,20 @@ impl Db {
                 "code": s(&r,0), "user_email": email, "course_slug": slug, "issued_at": i64v(&r,1), "course_fp": "",
             }))
     }
-    pub async fn lead_save(&self, name: &str, email: &str, phone: &str, sku: &str, source: &str) -> Result<(), String> {
+    pub async fn lead_save(
+        &self,
+        name: &str,
+        email: &str,
+        phone: &str,
+        sku: &str,
+        source: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("INSERT INTO dc_leads (name,email,phone,product_sku,source) VALUES (?,?,?,?,?)",
-            (name, email, phone, sku, source)).await.map_err(|e| e.to_string())
+        conn.exec_drop(
+            "INSERT INTO dc_leads (name,email,phone,product_sku,source) VALUES (?,?,?,?,?)",
+            (name, email, phone, sku, source),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
 }

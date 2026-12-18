@@ -6,17 +6,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::{Form, Router};
-use dc_academy_rust::auth::{
-    hash_password, make_certificate, token_from_query, AuthState,
-};
+use dc_academy_rust::auth::{hash_password, make_certificate, token_from_query, AuthState};
 use dc_academy_rust::course_data::{load_courses, Catalog};
 use dc_academy_rust::course_render::{
     admin_progress_page, admin_user_report_page, certificate_page, course_list, course_page,
     lesson_page, login_page, progress_page,
 };
 use dc_academy_rust::data::{load_insights, load_products};
-use dc_academy_rust::model::Lead;
 use dc_academy_rust::db::Db;
+use dc_academy_rust::model::Lead;
 use dc_academy_rust::render::{enroll_page, not_found, product_page, sanity};
 use serde::Deserialize;
 use serde_json::json;
@@ -38,8 +36,13 @@ async fn health() -> impl IntoResponse {
 
 async fn index(State(s): State<AppState>, headers: HeaderMap) -> Html<String> {
     let email = session_email(&s, &headers).await;
-    let e = if email.is_empty() { None } else { Some(email.as_str()) };
-    Html(dc_academy_rust::render::home_page(&s.products, e))
+    let e = if email.is_empty() {
+        None
+    } else {
+        Some(email.as_str())
+    };
+    let top = s.db.top_courses(10).await;
+    Html(dc_academy_rust::render::home_page(&s.products, e, &top))
 }
 
 async fn product(State(s): State<AppState>, Path(slug): Path<String>) -> impl IntoResponse {
@@ -77,19 +80,52 @@ async fn lead(State(_s): State<AppState>, Form(l): Form<Lead>) -> impl IntoRespo
 // ---- Course & progress ----
 
 async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> {
-    let email = s.auth.email_of(&headers).await.unwrap_or_else(|| "guest".to_string());
+    let email = s
+        .auth
+        .email_of(&headers)
+        .await
+        .unwrap_or_else(|| "guest".to_string());
     let is_admin = s.auth.is_admin(&headers).await;
     let assigned: Vec<String> = if email != "guest" && !is_admin {
-        s.db.assign_list().await.into_iter().filter(|(e,_)| e.eq_ignore_ascii_case(&email)).map(|(_,s)|s).collect()
-    } else { vec![] };
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(e, _)| e.eq_ignore_ascii_case(&email))
+            .map(|(_, s)| s)
+            .collect()
+    } else {
+        vec![]
+    };
     let meta = s.db.course_meta_all().await;
-    let visible: Vec<_> = s.catalog.read().await.courses.iter().filter(|c| {
-        let active = meta.iter().find(|m|m.0==c.slug).map(|m|m.3).unwrap_or(true);
-        active && (is_admin || email == "guest" || assigned.iter().any(|a| a == &c.slug))
-    }).cloned().collect();
-    let v = if email == "guest" { serde_json::Value::Null } else { s.db.progress_get(&email).await };
+    let visible: Vec<_> = s
+        .catalog
+        .read()
+        .await
+        .courses
+        .iter()
+        .filter(|c| {
+            let active = meta
+                .iter()
+                .find(|m| m.0 == c.slug)
+                .map(|m| m.3)
+                .unwrap_or(true);
+            active && (is_admin || email == "guest" || assigned.iter().any(|a| a == &c.slug))
+        })
+        .cloned()
+        .collect();
+    let v = if email == "guest" {
+        serde_json::Value::Null
+    } else {
+        s.db.progress_get(&email).await
+    };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(course_list(&visible, s.catalog.read().await.warning.as_deref(), Some(&p), &email, is_admin))
+    Html(course_list(
+        &visible,
+        s.catalog.read().await.warning.as_deref(),
+        Some(&p),
+        &email,
+        is_admin,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -126,7 +162,11 @@ async fn course_detail(
         .unwrap_or("token");
     let token = token_from_query(raw_query.0.as_deref(), param);
     let email = who(&s, &headers, access.email.as_ref()).await;
-    if !s.auth.can_access(&c, email.as_deref(), token.as_deref()).await {
+    if !s
+        .auth
+        .can_access(&c, email.as_deref(), token.as_deref())
+        .await
+    {
         return (
             StatusCode::FORBIDDEN,
             Html("<!doctype html><title>Akses ditolak</title><h1>403 — Akses ditolak</h1><p>Link atau akun tidak valid.</p>".to_string()),
@@ -144,33 +184,72 @@ async fn course_detail(
             let _ = s.db.progress_put(e, &data).await;
         }
     }
-    Html(course_page(&c, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await)).into_response()
+    Html(course_page(
+        &c,
+        &p,
+        email.as_deref().unwrap_or("guest"),
+        &csrf_of(&headers),
+        require_admin(&s, &headers).await,
+    ))
+    .into_response()
 }
 
-async fn enroll(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
+async fn enroll(
+    State(s): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
     match s.products.iter().find(|p| p.slug == slug) {
         Some(p) => {
             let msg = q.get("msg").map(|x| x.as_str());
             match sanity(&enroll_page(p, msg)) {
                 Ok(_) => Html(enroll_page(p, msg)).into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("guard gagal: {e}")).into_response(),
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("guard gagal: {e}"),
+                )
+                    .into_response(),
             }
         }
         None => not_found().into_response(),
     }
 }
 
-async fn enroll_submit(State(s): State<AppState>, Path(slug): Path<String>, Form(l): Form<Lead>) -> impl IntoResponse {
+async fn enroll_submit(
+    State(s): State<AppState>,
+    Path(slug): Path<String>,
+    Form(l): Form<Lead>,
+) -> impl IntoResponse {
     let Some(p) = s.products.iter().find(|x| x.slug == slug).cloned() else {
         return not_found().into_response();
     };
-    let lead = Lead { product_sku: p.sku.clone(), source: "website".into(), ..l };
+    let lead = Lead {
+        product_sku: p.sku.clone(),
+        source: "website".into(),
+        ..l
+    };
     if !lead.valid() {
         return redirect_to(&format!("/daftar/{}?msg=Data%20belum%20lengkap", slug));
     }
-    match s.db.lead_save(&lead.name, &lead.email, &lead.phone, &lead.product_sku, &lead.source).await {
-        Ok(_) => redirect_to(&format!("/daftar/{}?msg=Pendaftaran%20diterima.%20Tim%20kami%20akan%20menghubungi%20Anda.", slug)),
-        Err(_) => redirect_to(&format!("/daftar/{}?msg=Gagal%20menyimpan.%20Coba%20lagi.", slug)),
+    match s
+        .db
+        .lead_save(
+            &lead.name,
+            &lead.email,
+            &lead.phone,
+            &lead.product_sku,
+            &lead.source,
+        )
+        .await
+    {
+        Ok(_) => redirect_to(&format!(
+            "/daftar/{}?msg=Pendaftaran%20diterima.%20Tim%20kami%20akan%20menghubungi%20Anda.",
+            slug
+        )),
+        Err(_) => redirect_to(&format!(
+            "/daftar/{}?msg=Gagal%20menyimpan.%20Coba%20lagi.",
+            slug
+        )),
     }
 }
 
@@ -185,11 +264,23 @@ async fn lesson_detail(
     let Some(c) = c else {
         return (StatusCode::NOT_FOUND, Html("404".to_string())).into_response();
     };
-    let param = c.gate.as_ref().and_then(|g| g.param.as_deref()).unwrap_or("token");
+    let param = c
+        .gate
+        .as_ref()
+        .and_then(|g| g.param.as_deref())
+        .unwrap_or("token");
     let token = token_from_query(raw_query.0.as_deref(), param);
     let email = who(&s, &headers, access.email.as_ref()).await;
-    if !s.auth.can_access(&c, email.as_deref(), token.as_deref()).await {
-        return (StatusCode::FORBIDDEN, Html("403 — akses ditolak".to_string())).into_response();
+    if !s
+        .auth
+        .can_access(&c, email.as_deref(), token.as_deref())
+        .await
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Html("403 — akses ditolak".to_string()),
+        )
+            .into_response();
     }
     let Some(l) = c.lesson(&lid) else {
         return (StatusCode::NOT_FOUND, Html("404 — lesson".to_string())).into_response();
@@ -205,8 +296,16 @@ async fn lesson_detail(
             let _ = s.db.progress_put(e, &data).await;
         }
     }
-    Html(lesson_page(&c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await, None))
-        .into_response()
+    Html(lesson_page(
+        &c,
+        l,
+        &p,
+        email.as_deref().unwrap_or("guest"),
+        &csrf_of(&headers),
+        require_admin(&s, &headers).await,
+        None,
+    ))
+    .into_response()
 }
 
 /// Satu video per halaman: /courses/{slug}/lessons/{lid}/videos/{vi}
@@ -221,11 +320,23 @@ async fn lesson_video(
     let Some(c) = c else {
         return (StatusCode::NOT_FOUND, Html("404".to_string())).into_response();
     };
-    let param = c.gate.as_ref().and_then(|g| g.param.as_deref()).unwrap_or("token");
+    let param = c
+        .gate
+        .as_ref()
+        .and_then(|g| g.param.as_deref())
+        .unwrap_or("token");
     let token = token_from_query(raw_query.0.as_deref(), param);
     let email = who(&s, &headers, access.email.as_ref()).await;
-    if !s.auth.can_access(&c, email.as_deref(), token.as_deref()).await {
-        return (StatusCode::FORBIDDEN, Html("403 — akses ditolak".to_string())).into_response();
+    if !s
+        .auth
+        .can_access(&c, email.as_deref(), token.as_deref())
+        .await
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Html("403 — akses ditolak".to_string()),
+        )
+            .into_response();
     }
     let Some(l) = c.lesson(&lid) else {
         return (StatusCode::NOT_FOUND, Html("404 — lesson".to_string())).into_response();
@@ -238,8 +349,16 @@ async fn lesson_video(
         None => serde_json::Value::Null,
     };
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
-    Html(lesson_page(&c, l, &p, email.as_deref().unwrap_or("guest"), &csrf_of(&headers), require_admin(&s, &headers).await, Some(vi)))
-        .into_response()
+    Html(lesson_page(
+        &c,
+        l,
+        &p,
+        email.as_deref().unwrap_or("guest"),
+        &csrf_of(&headers),
+        require_admin(&s, &headers).await,
+        Some(vi),
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -269,16 +388,23 @@ async fn login(
 ) -> impl IntoResponse {
     let (sid, _role) = match s.auth.login(&f.email, &f.password).await {
         Ok(Some(v)) => v,
-        Ok(None) => return (
-            StatusCode::SEE_OTHER,
-            [(axum::http::header::LOCATION, "/login?error=Email%20atau%20password%20salah".to_string())],
-        ).into_response(),
+        Ok(None) => {
+            return (
+                StatusCode::SEE_OTHER,
+                [(
+                    axum::http::header::LOCATION,
+                    "/login?error=Email%20atau%20password%20salah".to_string(),
+                )],
+            )
+                .into_response()
+        }
         Err(msg) => {
             let enc = urlencode(&msg);
             return (
                 StatusCode::SEE_OTHER,
                 [(axum::http::header::LOCATION, format!("/login?error={enc}"))],
-            ).into_response();
+            )
+                .into_response();
         }
     };
     use axum::http::header::SET_COOKIE;
@@ -309,9 +435,7 @@ fn csrf_of(headers: &HeaderMap) -> String {
     headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
-        .and_then(|c| {
-            c.split(';').find_map(|p| p.trim().strip_prefix("dc_sid="))
-        })
+        .and_then(|c| c.split(';').find_map(|p| p.trim().strip_prefix("dc_sid=")))
         .map(|s| s.to_string())
         .unwrap_or_default()
 }
@@ -348,8 +472,7 @@ async fn complete(
             .into_response();
     }
     let v = s.db.progress_get(&f.email).await;
-    let mut p: dc_academy_rust::course::Progress =
-        serde_json::from_value(v).unwrap_or_default();
+    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
     let synced = p.sync_with_course(&course);
     let changed = p.complete(&f.lesson_id) || synced;
     if p.eligible_certificate(&course) && p.certificate.is_none() {
@@ -367,15 +490,9 @@ async fn complete(
             .into_response();
     }
     if let Some(cert) = &p.certificate {
-        let _ = s
-            .db
-            .cert_put(
-                &cert.code,
-                &f.email,
-                &course.slug,
-                cert.issued_at as i64,
-            )
-            .await;
+        let _ =
+            s.db.cert_put(&cert.code, &f.email, &course.slug, cert.issued_at as i64)
+                .await;
     }
     (
         StatusCode::OK,
@@ -427,12 +544,22 @@ async fn quiz(
     let (q, score_key): (&dc_academy_rust::course::Quiz, String) = if let Some(i) = f.video_idx {
         match lesson.videos.get(i).and_then(|v| v.quiz.as_ref()) {
             Some(q) => (q, format!("{}#{}", f.lesson_id, i)),
-            None => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "video tidak punya kuis"}))).into_response(),
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"ok": false, "error": "video tidak punya kuis"})),
+                )
+                    .into_response()
+            }
         }
     } else if let Some(q) = lesson.quiz.as_ref() {
         (q, f.lesson_id.clone())
     } else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "lesson bukan quiz"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "lesson bukan quiz"})),
+        )
+            .into_response();
     };
     let picks: Vec<usize> = f
         .answers
@@ -454,11 +581,12 @@ async fn quiz(
         .count();
     let score = ((correct as f64 / q.questions.len() as f64) * 100.0).round() as u8;
     let v = s.db.progress_get(&f.email).await;
-    let mut p: dc_academy_rust::course::Progress =
-        serde_json::from_value(v).unwrap_or_default();
+    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
     p.sync_with_course(&course);
     p.record_quiz(&score_key, score);
-    if f.video_idx.is_none() { p.complete(&f.lesson_id); }
+    if f.video_idx.is_none() {
+        p.complete(&f.lesson_id);
+    }
     if p.eligible_certificate(&course) && p.certificate.is_none() {
         p.certificate = Some(make_certificate(&course, &f.email));
     }
@@ -471,15 +599,9 @@ async fn quiz(
             .into_response();
     }
     if let Some(cert) = &p.certificate {
-        let _ = s
-            .db
-            .cert_put(
-                &cert.code,
-                &f.email,
-                &course.slug,
-                cert.issued_at as i64,
-            )
-            .await;
+        let _ =
+            s.db.cert_put(&cert.code, &f.email, &course.slug, cert.issued_at as i64)
+                .await;
     }
     (
         StatusCode::OK,
@@ -509,16 +631,19 @@ async fn certificate(
         )
             .into_response();
     };
-    let mut p: dc_academy_rust::course::Progress = serde_json::from_value(
-        s.db.progress_get(&email).await,
-    ).unwrap_or_default();
+    let mut p: dc_academy_rust::course::Progress =
+        serde_json::from_value(s.db.progress_get(&email).await).unwrap_or_default();
     // Cabut sertifikat lama bila course berubah (video baru ditambahkan/diubah).
     let synced = p.sync_with_course(&c);
     let mut cert_value = s.db.cert_get(&email, &c.slug).await;
     // Sertifikat dari DB lama tidak punya course_fp -> anggap tidak valid
     // bila isi course sudah berubah dari saat sertifikat diterbitkan.
     if let Some(v) = &cert_value {
-        let fp = v.get("course_fp").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let fp = v
+            .get("course_fp")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
         if fp != c.fingerprint() || !p.eligible_certificate(&c) {
             cert_value = None;
         }
@@ -527,7 +652,9 @@ async fn certificate(
         Some(v) => Some(v),
         None if p.eligible_certificate(&c) => {
             let cert = make_certificate(&c, &email);
-            let _ = s.db.cert_put(&cert.code, &email, &c.slug, cert.issued_at as i64).await;
+            let _ =
+                s.db.cert_put(&cert.code, &email, &c.slug, cert.issued_at as i64)
+                    .await;
             p.certificate = Some(cert.clone());
             Some(serde_json::to_value(&cert).unwrap())
         }
@@ -544,7 +671,13 @@ async fn certificate(
         Some(v) => {
             let cert: dc_academy_rust::course::Certificate =
                 serde_json::from_value(v).unwrap_or_else(|_| make_certificate(&c, &email));
-            Html(certificate_page(&cert, &c.title, Some(&email), require_admin(&s, &headers).await)).into_response()
+            Html(certificate_page(
+                &cert,
+                &c.title,
+                Some(&email),
+                require_admin(&s, &headers).await,
+            ))
+            .into_response()
         }
         None => (
             StatusCode::FORBIDDEN,
@@ -560,11 +693,17 @@ fn admin_deny() -> axum::response::Response {
 
 async fn logout(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     let sid = csrf_of(&headers);
-    if !sid.is_empty() { s.db.session_delete(&sid).await; }
+    if !sid.is_empty() {
+        s.db.session_delete(&sid).await;
+    }
     let mut h = axum::http::HeaderMap::new();
     h.insert(axum::http::header::LOCATION, "/".parse().unwrap());
-    h.insert(axum::http::header::SET_COOKIE,
-        "dc_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0".parse().unwrap());
+    h.insert(
+        axum::http::header::SET_COOKIE,
+        "dc_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+            .parse()
+            .unwrap(),
+    );
     (StatusCode::SEE_OTHER, h, "")
 }
 
@@ -574,22 +713,31 @@ async fn settings_get(State(s): State<AppState>, headers: HeaderMap) -> impl Int
         return redirect_to("/login");
     }
     let csrf = csrf_of(&headers);
-    let body = format!(r##"<div class=sec><div class=sec-h><h2>Pengaturan — Ganti Password</h2><span class=see>{email}</span></div>
+    let body = format!(
+        r##"<div class=sec><div class=sec-h><h2>Pengaturan — Ganti Password</h2><span class=see>{email}</span></div>
 <form method=post action="/settings/password">
 <input type=hidden name=csrf value="{csrf}">
 <p><label>Password saat ini<br><input type=password name=old required style="width:100%;box-sizing:border-box"></label></p>
 <p><label>Password baru (minimal 8 karakter)<br><input type=password name=newpwd minlength=8 required style="width:100%;box-sizing:border-box"></label></p>
 <p><label>Ulangi password baru<br><input type=password name=confirm required style="width:100%;box-sizing:border-box"></label></p>
 <p><button class=btn type=submit>Simpan Password</button></p>
-</form></div>"##, email=email, csrf=csrf);
+</form></div>"##,
+        email = email,
+        csrf = csrf
+    );
     Html(dc_academy_rust::course_render::render_shell(
-        "Pengaturan", &body,
-        Some(&email), require_admin(&s, &headers).await,
-    )).into_response()
+        "Pengaturan",
+        &body,
+        Some(&email),
+        require_admin(&s, &headers).await,
+    ))
+    .into_response()
 }
 
 async fn settings_save(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>,
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
     let email = session_email(&s, &headers).await;
     if email == "guest" || email.is_empty() {
@@ -609,8 +757,14 @@ async fn settings_save(
     if !s.auth.verify_password(&email, &old).await {
         return redirect_to("/settings?msg=Password%20lama%20salah");
     }
-    let hash = match hash_password(&np) { Ok(h) => h, Err(_) => return redirect_to("/settings?msg=Gagal%20hash") };
-    let (_, role, active) = match s.db.user_get(&email).await { Some(u) => u, None => return redirect_to("/settings?msg=User%20tidak%20ditemukan") };
+    let hash = match hash_password(&np) {
+        Ok(h) => h,
+        Err(_) => return redirect_to("/settings?msg=Gagal%20hash"),
+    };
+    let (_, role, active) = match s.db.user_get(&email).await {
+        Some(u) => u,
+        None => return redirect_to("/settings?msg=User%20tidak%20ditemukan"),
+    };
     match s.db.user_put(&email, &hash, &role, active).await {
         Ok(_) => redirect_to("/settings?msg=Password%20berhasil%20diubah"),
         Err(_) => redirect_to("/settings?msg=Gagal%20simpan"),
@@ -619,15 +773,20 @@ async fn settings_save(
 
 fn is_https(headers: &HeaderMap) -> bool {
     // Cloudflare mengirim X-Forwarded-Proto: https
-    headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok())
-        .map(|v| v.eq_ignore_ascii_case("https")).unwrap_or(false)
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
 }
 
 fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -651,110 +810,250 @@ async fn require_admin(s: &AppState, headers: &HeaderMap) -> bool {
 
 /// Semua skor quiz dari semua user (import WP + hasil kuis Rust).
 async fn admin_quiz_scores(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let cat = s.catalog.read().await;
     // index lesson_id -> (slug course, judul course, judul quiz)
-    let mut idx: std::collections::HashMap<String,(String,String,String)> = std::collections::HashMap::new();
+    let mut idx: std::collections::HashMap<String, (String, String, String)> =
+        std::collections::HashMap::new();
     for c in &cat.courses {
         for l in &c.lessons {
             if l.quiz.is_some() {
-                idx.insert(l.id.clone(), (c.slug.clone(), c.title.clone(), l.title.clone()));
+                idx.insert(
+                    l.id.clone(),
+                    (c.slug.clone(), c.title.clone(), l.title.clone()),
+                );
             }
             for (i, v) in l.videos.iter().enumerate() {
                 if v.quiz.is_some() {
-                    idx.insert(format!("{}#{}", l.id, i),
-                        (c.slug.clone(), c.title.clone(), format!("{} (Kuis Video)", v.title)));
+                    idx.insert(
+                        format!("{}#{}", l.id, i),
+                        (
+                            c.slug.clone(),
+                            c.title.clone(),
+                            format!("{} (Kuis Video)", v.title),
+                        ),
+                    );
                 }
             }
         }
     }
-    let mut rows: Vec<(String,String,String,u8,String,String)> = Vec::new();
+    let mut rows: Vec<(String, String, String, u8, String, String)> = Vec::new();
     for (em, data) in s.db.progress_all().await {
         if let Some(obj) = data.get("quiz_scores").and_then(|v| v.as_object()) {
             for (lid, val) in obj {
                 if let Some(score) = val.as_u64() {
-                    let (slug, ctitle, qtitle) = idx.get(lid).cloned()
-                        .unwrap_or_else(|| (String::new(), "(course tidak ditemukan)".into(), lid.clone()));
+                    let (slug, ctitle, qtitle) = idx.get(lid).cloned().unwrap_or_else(|| {
+                        (
+                            String::new(),
+                            "(course tidak ditemukan)".into(),
+                            lid.clone(),
+                        )
+                    });
                     rows.push((em.clone(), slug, lid.clone(), score as u8, qtitle, ctitle));
                 }
             }
         }
     }
-    rows.sort_by(|a,b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
-    Html(dc_academy_rust::admin_render::quiz_scores_page(&rows, &session_email(&s,&headers).await)).into_response()
+    rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+    Html(dc_academy_rust::admin_render::quiz_scores_page(
+        &rows,
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
 
 async fn admin_dashboard(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let rows = s.db.progress_all().await;
     let watch = s.db.watch_all().await;
-    let email = s.auth.email_of(&headers).await.unwrap_or_else(|| "admin".into());
-    Html(dc_academy_rust::course_render::admin_page(&email, &rows, &s.catalog.read().await.courses, &watch)).into_response()
+    let email = s
+        .auth
+        .email_of(&headers)
+        .await
+        .unwrap_or_else(|| "admin".into());
+    Html(dc_academy_rust::course_render::admin_page(
+        &email,
+        &rows,
+        &s.catalog.read().await.courses,
+        &watch,
+    ))
+    .into_response()
 }
 
-async fn admin_users(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    Html(dc_academy_rust::admin_render::users_page(&s.db.user_list().await, q.get("msg").map(|x|x.as_str()), &session_email(&s, &headers).await)).into_response()
+async fn admin_users(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    Html(dc_academy_rust::admin_render::users_page(
+        &s.db.user_list().await,
+        q.get("msg").map(|x| x.as_str()),
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
 async fn admin_user_new(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    Html(dc_academy_rust::admin_render::user_edit("", "user", true, true)).into_response()
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    Html(dc_academy_rust::admin_render::user_edit(
+        "", "user", true, true,
+    ))
+    .into_response()
 }
-async fn admin_user_edit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_user_edit(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = q.get("email").cloned().unwrap_or_default();
-    let (_, role, active) = s.db.user_get(&email).await.unwrap_or_else(|| (String::new(),"user".into(),true));
-    Html(dc_academy_rust::admin_render::user_edit(&email, &role, active, false)).into_response()
+    let (_, role, active) =
+        s.db.user_get(&email)
+            .await
+            .unwrap_or_else(|| (String::new(), "user".into(), true));
+    Html(dc_academy_rust::admin_render::user_edit(
+        &email, &role, active, false,
+    ))
+    .into_response()
 }
-async fn admin_user_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_user_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
-    if !email.contains('@') || email.len()>200 { return (StatusCode::BAD_REQUEST, Html("email invalid".to_string())).into_response(); }
-    let role = if f.get("role").map(|r|r=="admin").unwrap_or(false) { "admin" } else { "user" };
+    if !email.contains('@') || email.len() > 200 {
+        return (StatusCode::BAD_REQUEST, Html("email invalid".to_string())).into_response();
+    }
+    let role = if f.get("role").map(|r| r == "admin").unwrap_or(false) {
+        "admin"
+    } else {
+        "user"
+    };
     let active = f.get("active").is_some();
     let hash = match f.get("password") {
-        Some(p) if !p.is_empty() => match dc_academy_rust::auth::hash_password(p) { Ok(h)=>h, Err(_)=>return (StatusCode::INTERNAL_SERVER_ERROR,Html("hash error".to_string())).into_response() },
+        Some(p) if !p.is_empty() => match dc_academy_rust::auth::hash_password(p) {
+            Ok(h) => h,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html("hash error".to_string()),
+                )
+                    .into_response()
+            }
+        },
         _ => String::new(),
     };
     // user baru wajib password
     if hash.is_empty() && s.db.user_get(&email).await.is_none() {
-        return (StatusCode::BAD_REQUEST, Html("password wajib untuk user baru".to_string())).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Html("password wajib untuk user baru".to_string()),
+        )
+            .into_response();
     }
     match s.db.user_put(&email, &hash, role, active).await {
-        Ok(_) => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/admin".to_string())]).into_response(),
+        Ok(_) => (
+            StatusCode::SEE_OTHER,
+            [(axum::http::header::LOCATION, "/admin".to_string())],
+        )
+            .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Html(e)).into_response(),
     }
 }
-async fn admin_user_delete(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_user_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = f.get("email").cloned().unwrap_or_default();
     match s.db.user_del(&email).await {
-        Ok(_) => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/admin".to_string())]).into_response(),
+        Ok(_) => (
+            StatusCode::SEE_OTHER,
+            [(axum::http::header::LOCATION, "/admin".to_string())],
+        )
+            .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Html(e)).into_response(),
     }
 }
 
-async fn admin_courses(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_courses(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     Html(dc_academy_rust::admin_render::courses_page(
-        &s.db.course_meta_all().await, &s.db.assign_list().await, q.get("msg").map(|x|x.as_str()), &session_email(&s, &headers).await)).into_response()
+        &s.db.course_meta_all().await,
+        &s.db.assign_list().await,
+        q.get("msg").map(|x| x.as_str()),
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
-async fn admin_course_edit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_course_edit(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = q.get("slug").cloned().unwrap_or_default();
-    let meta = s.db.course_meta_all().await.into_iter().find(|c|c.0==slug)
-        .unwrap_or_else(|| (slug.clone(), slug.clone(), String::new(), true));
-    Html(dc_academy_rust::admin_render::course_edit(&meta.0, &meta.1, meta.3, &session_email(&s, &headers).await)).into_response()
+    let meta =
+        s.db.course_meta_all()
+            .await
+            .into_iter()
+            .find(|c| c.0 == slug)
+            .unwrap_or_else(|| (slug.clone(), slug.clone(), String::new(), true));
+    Html(dc_academy_rust::admin_render::course_edit(
+        &meta.0,
+        &meta.1,
+        meta.3,
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
-async fn admin_course_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_course_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = f.get("slug").cloned().unwrap_or_default();
     let title = f.get("title").cloned().unwrap_or_default();
     let active = f.get("active").is_some();
     let _ = s.db.course_untombstone(&slug).await;
     match s.db.course_meta_put(&slug, &title, active).await {
         Ok(_) => {
-            if let Some(c) = s.catalog.write().await.courses.iter_mut().find(|c| c.slug == slug) {
+            if let Some(c) = s
+                .catalog
+                .write()
+                .await
+                .courses
+                .iter_mut()
+                .find(|c| c.slug == slug)
+            {
                 c.title = title.clone();
             }
             redirect_to("/admin/courses?msg=Course%20disimpan")
@@ -762,41 +1061,100 @@ async fn admin_course_save(State(s): State<AppState>, headers: HeaderMap, Form(f
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Html(e)).into_response(),
     }
 }
-async fn admin_course_delete(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_course_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = f.get("slug").cloned().unwrap_or_default();
     let _ = s.db.course_override_del(&slug).await;
     let _ = s.db.course_meta_del(&slug).await;
-    if !slug.is_empty() { let _ = s.db.course_tombstone(&slug).await; }
+    if !slug.is_empty() {
+        let _ = s.db.course_tombstone(&slug).await;
+    }
     s.catalog.write().await.courses.retain(|x| x.slug != slug);
     redirect_to("/admin/courses?msg=Course%20dihapus")
 }
-async fn admin_assign(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_assign(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = q.get("slug").cloned().unwrap_or_default();
-    let assigned: Vec<String> = s.db.assign_list().await.into_iter().filter(|(_,s)|s==&slug).map(|(e,_)|e).collect();
-    Html(dc_academy_rust::admin_render::assign_page(&slug, &s.db.user_list().await, &assigned)).into_response()
+    let assigned: Vec<String> =
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(_, s)| s == &slug)
+            .map(|(e, _)| e)
+            .collect();
+    Html(dc_academy_rust::admin_render::assign_page(
+        &slug,
+        &s.db.user_list().await,
+        &assigned,
+    ))
+    .into_response()
 }
 #[derive(Deserialize)]
-struct AssignForm { slug: String, #[serde(default, deserialize_with="one_or_many")] email: Vec<String> }
+struct AssignForm {
+    slug: String,
+    #[serde(default, deserialize_with = "one_or_many")]
+    email: Vec<String>,
+}
 // helper: terima satu atau banyak nilai `email`
 fn one_or_many<'de, D>(d: D) -> Result<Vec<String>, D::Error>
-where D: serde::Deserializer<'de> {
+where
+    D: serde::Deserializer<'de>,
+{
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum E { One(String), Many(Vec<String>) }
-    Ok(match E::deserialize(d)? { E::One(s) => vec![s], E::Many(v) => v })
+    enum E {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match E::deserialize(d)? {
+        E::One(s) => vec![s],
+        E::Many(v) => v,
+    })
 }
-async fn admin_assign_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<AssignForm>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_assign_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<AssignForm>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = f.slug.clone();
-    if slug.is_empty() { return (StatusCode::BAD_REQUEST, Html("slug kosong".to_string())).into_response(); }
+    if slug.is_empty() {
+        return (StatusCode::BAD_REQUEST, Html("slug kosong".to_string())).into_response();
+    }
     s.db.course_meta_put(&slug, &slug, true).await.ok();
-    let wanted: Vec<String> = f.email.iter().map(|s|s.to_lowercase()).collect();
-    let current: Vec<String> = s.db.assign_list().await.into_iter().filter(|(_,s)|s==&slug).map(|(e,_)|e).collect();
-    for e in current.iter().filter(|e|!wanted.contains(e)) { s.db.assign_del(e, &slug).await.ok(); }
-    for e in &wanted { s.db.assign_add(e, &slug).await.ok(); }
-    (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/admin/courses".to_string())]).into_response()
+    let wanted: Vec<String> = f.email.iter().map(|s| s.to_lowercase()).collect();
+    let current: Vec<String> =
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(_, s)| s == &slug)
+            .map(|(e, _)| e)
+            .collect();
+    for e in current.iter().filter(|e| !wanted.contains(e)) {
+        s.db.assign_del(e, &slug).await.ok();
+    }
+    for e in &wanted {
+        s.db.assign_add(e, &slug).await.ok();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(axum::http::header::LOCATION, "/admin/courses".to_string())],
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -810,7 +1168,11 @@ struct WatchForm {
 /// Minggu ISO (Senin) dalam UTC, format YYYY-MM-DD.
 fn iso_week() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let days = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86400;
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86400;
     let weekday = ((days + 3) % 7) as i64; // 0 = Senin
     let monday = (days as i64 - weekday) as u64;
     // konversi hari → tanggal sipil (Howard Hinnant)
@@ -827,88 +1189,199 @@ fn iso_week() -> String {
 }
 
 async fn admin_durasi(State(s): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let rows = s.db.progress_all().await; let watch = s.db.watch_all().await;
-    let email = s.auth.email_of(&headers).await.unwrap_or_else(||"admin".into());
-    Html(dc_academy_rust::course_render::admin_page(&email,&rows,&s.catalog.read().await.courses,&watch)).into_response()
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    let rows = s.db.progress_all().await;
+    let watch = s.db.watch_all().await;
+    let email = s
+        .auth
+        .email_of(&headers)
+        .await
+        .unwrap_or_else(|| "admin".into());
+    Html(dc_academy_rust::course_render::admin_page(
+        &email,
+        &rows,
+        &s.catalog.read().await.courses,
+        &watch,
+    ))
+    .into_response()
 }
 
 /// Tabel progres seluruh peserta dengan filter email + course.
-async fn admin_progress(State(s): State<AppState>, headers: HeaderMap, RawQuery(raw): RawQuery) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_progress(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     // Parse manual: serde_urlencoded gagal kalau multi-select cuma kirim 1 nilai (string, bukan sequence).
     let mut fe: Vec<String> = Vec::new();
     let mut fs: Vec<String> = Vec::new();
     if let Some(ref q) = raw {
         for (k, v) in form_urlencoded::parse(q.as_bytes()) {
             if !v.is_empty() {
-                if k == "emails[]" { fe.push(v.into_owned()); }
-                else if k == "courses[]" { fs.push(v.into_owned()); }
+                if k == "emails[]" {
+                    fe.push(v.into_owned());
+                } else if k == "courses[]" {
+                    fs.push(v.into_owned());
+                }
             }
         }
     }
-    Html(admin_progress_page(&session_email(&s,&headers).await,
-        &s.db.progress_all().await, &s.catalog.read().await.courses, &fe, &fs)).into_response()
+    Html(admin_progress_page(
+        &session_email(&s, &headers).await,
+        &s.db.progress_all().await,
+        &s.catalog.read().await.courses,
+        &fe,
+        &fs,
+    ))
+    .into_response()
 }
 
 /// Laporan 1 user: durasi + progress per video pada course yang diaksesnya.
-async fn admin_user_report(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let email = session_email(&s,&headers).await;
+async fn admin_user_report(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    let email = session_email(&s, &headers).await;
     let user = q.get("user").cloned().unwrap_or_default();
     let course = q.get("course").cloned().unwrap_or_default();
-    let progress: dc_academy_rust::course::Progress = if user.is_empty() { Default::default() }
-        else { serde_json::from_value(s.db.progress_get(&user).await).unwrap_or_default() };
-    let watch: Vec<_> = if user.is_empty() { vec![] } else {
-        s.db.watch_all().await.into_iter().filter(|(e,_,_,_)| e.eq_ignore_ascii_case(&user)).collect()
+    let progress: dc_academy_rust::course::Progress = if user.is_empty() {
+        Default::default()
+    } else {
+        serde_json::from_value(s.db.progress_get(&user).await).unwrap_or_default()
     };
-    let assigned: Vec<String> = if user.is_empty() { vec![] } else {
-        s.db.assign_list().await.into_iter().filter(|(e,_)| e.eq_ignore_ascii_case(&user)).map(|(_,slug)| slug).collect()
+    let watch: Vec<_> = if user.is_empty() {
+        vec![]
+    } else {
+        s.db.watch_all()
+            .await
+            .into_iter()
+            .filter(|(e, _, _, _)| e.eq_ignore_ascii_case(&user))
+            .collect()
     };
-    Html(admin_user_report_page(&email, &user, &s.db.user_list().await,
-        &s.catalog.read().await.courses, &assigned, &course, &progress, &watch)).into_response()
+    let assigned: Vec<String> = if user.is_empty() {
+        vec![]
+    } else {
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(e, _)| e.eq_ignore_ascii_case(&user))
+            .map(|(_, slug)| slug)
+            .collect()
+    };
+    Html(admin_user_report_page(
+        &email,
+        &user,
+        &s.db.user_list().await,
+        &s.catalog.read().await.courses,
+        &assigned,
+        &course,
+        &progress,
+        &watch,
+    ))
+    .into_response()
 }
 
-async fn watch(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<WatchForm>) -> impl IntoResponse {
+async fn watch(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<WatchForm>,
+) -> impl IntoResponse {
     let Some(session_email) = s.auth.email_of(&headers).await else {
         return StatusCode::FORBIDDEN.into_response();
     };
     if !session_email.eq_ignore_ascii_case(&f.email) || !s.auth.csrf_ok(&headers, &f.csrf).await {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if f.video_id.is_empty() || f.video_id.len() > 32 || !f.video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if f.video_id.is_empty()
+        || f.video_id.len() > 32
+        || !f
+            .video_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    match s.db.watch_add(&session_email, &f.video_id, &iso_week(), f.seconds).await {
+    match s
+        .db
+        .watch_add(&session_email, &f.video_id, &iso_week(), f.seconds)
+        .await
+    {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn progress_json(State(s): State<AppState>, Query(access): Query<Access>, headers: HeaderMap) -> impl IntoResponse {
+async fn progress_json(
+    State(s): State<AppState>,
+    Query(access): Query<Access>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     let email = match who(&s, &headers, access.email.as_ref()).await {
         Some(e) => e,
         None => return redirect_to("/login"),
     };
-    let assigned: Vec<String> = s.db.assign_list().await.into_iter()
-        .filter(|(e,_)| e == &email).map(|(_,sl)|sl).collect();
+    let assigned: Vec<String> =
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(e, _)| e == &email)
+            .map(|(_, sl)| sl)
+            .collect();
     let is_admin = require_admin(&s, &headers).await;
-    let my_courses: Vec<_> = s.catalog.read().await.courses.iter()
-        .filter(|c| is_admin || assigned.iter().any(|a| a == &c.slug)).cloned().collect();
+    let my_courses: Vec<_> = s
+        .catalog
+        .read()
+        .await
+        .courses
+        .iter()
+        .filter(|c| is_admin || assigned.iter().any(|a| a == &c.slug))
+        .cloned()
+        .collect();
     let v = s.db.progress_get(&email).await;
     let p: dc_academy_rust::course::Progress = serde_json::from_value(v).unwrap_or_default();
     Html(progress_page(&my_courses, &p, &email, is_admin)).into_response()
 }
 
-async fn admin_content(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let overridden: Vec<String> = s.db.course_override_all().await.into_iter().map(|x|x.0).collect();
+async fn admin_content(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    let overridden: Vec<String> =
+        s.db.course_override_all()
+            .await
+            .into_iter()
+            .map(|x| x.0)
+            .collect();
     Html(dc_academy_rust::admin_render::content_list_page(
-        &s.catalog.read().await.courses, &overridden, &session_email(&s, &headers).await, q.get("msg").map(|x|x.as_str()))).into_response()
+        &s.catalog.read().await.courses,
+        &overridden,
+        &session_email(&s, &headers).await,
+        q.get("msg").map(|x| x.as_str()),
+    ))
+    .into_response()
 }
 
-async fn admin_content_edit(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_content_edit(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = q.get("slug").cloned().unwrap_or_default();
     let (title, sku, lessons_json, is_new) = if slug.is_empty() {
         (String::new(), String::new(), String::new(), true)
@@ -921,36 +1394,73 @@ async fn admin_content_edit(State(s): State<AppState>, headers: HeaderMap, Query
         (String::new(), String::new(), String::new(), true)
     };
     Html(dc_academy_rust::admin_render::content_edit_page(
-        &slug, &title, &sku, &lessons_json, is_new, &session_email(&s, &headers).await)).into_response()
+        &slug,
+        &title,
+        &sku,
+        &lessons_json,
+        is_new,
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
 
-async fn admin_content_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let slug = f.get("slug").cloned().unwrap_or_default().trim().to_lowercase();
-    let title = f.get("title").cloned().unwrap_or_default().trim().to_string();
+async fn admin_content_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
+    let slug = f
+        .get("slug")
+        .cloned()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let title = f
+        .get("title")
+        .cloned()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     let sku = f.get("sku").cloned().unwrap_or_default().trim().to_string();
     let lessons_json = f.get("lessons_json").cloned().unwrap_or_default();
     let active = f.get("active").is_some();
     if slug.is_empty() || title.is_empty() {
         return redirect_to("/admin/content?msg=Slug%20dan%20judul%20wajib");
     }
-    let parsed: Result<Vec<dc_academy_rust::course::Lesson>, _> = serde_json::from_str(&lessons_json);
+    let parsed: Result<Vec<dc_academy_rust::course::Lesson>, _> =
+        serde_json::from_str(&lessons_json);
     if let Err(e) = parsed {
         return redirect_to(&format!("/admin/content?msg=JSON%20invalid%3A%20{}", e));
     }
     let _ = s.db.course_untombstone(&slug).await;
-    match s.db.course_override_put(&slug, &title, &sku, &lessons_json, active).await {
+    match s
+        .db
+        .course_override_put(&slug, &title, &sku, &lessons_json, active)
+        .await
+    {
         Ok(_) => {
             // course meta juga ikut, supaya assignment & daftar course konsisten
             let _ = s.db.course_meta_put(&slug, &title, active).await;
             {
                 let mut cat = s.catalog.write().await;
-                let lessons: Vec<dc_academy_rust::course::Lesson> = serde_json::from_str(&lessons_json).unwrap_or_default();
-                let gate = cat.courses.iter().find(|x|x.slug==slug).and_then(|x|x.gate.clone());
+                let lessons: Vec<dc_academy_rust::course::Lesson> =
+                    serde_json::from_str(&lessons_json).unwrap_or_default();
+                let gate = cat
+                    .courses
+                    .iter()
+                    .find(|x| x.slug == slug)
+                    .and_then(|x| x.gate.clone());
                 let nc = dc_academy_rust::course::Course {
-                    slug: slug.clone(), title: title.clone(), sku: sku.clone(), gate, lessons,
+                    slug: slug.clone(),
+                    title: title.clone(),
+                    sku: sku.clone(),
+                    gate,
+                    lessons,
                 };
-                if let Some(pos) = cat.courses.iter().position(|x|x.slug==slug) {
+                if let Some(pos) = cat.courses.iter().position(|x| x.slug == slug) {
                     cat.courses[pos] = nc;
                 } else {
                     cat.courses.push(nc);
@@ -962,38 +1472,77 @@ async fn admin_content_save(State(s): State<AppState>, headers: HeaderMap, Form(
     }
 }
 
-async fn admin_content_delete(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_content_delete(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let slug = f.get("slug").cloned().unwrap_or_default();
     let _ = s.db.course_override_del(&slug).await;
     let _ = s.db.course_meta_del(&slug).await;
-    if !slug.is_empty() { let _ = s.db.course_tombstone(&slug).await; }
-    s.catalog.write().await.courses.retain(|x|x.slug!=slug);
+    if !slug.is_empty() {
+        let _ = s.db.course_tombstone(&slug).await;
+    }
+    s.catalog.write().await.courses.retain(|x| x.slug != slug);
     redirect_to("/admin/content?msg=Course%20dihapus")
 }
 
-async fn admin_access(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_access(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
-    if email.is_empty() { return redirect_to("/admin/users"); }
-    let assigned: Vec<String> = s.db.assign_list().await.into_iter()
-        .filter(|(e,_)| e == &email).map(|(_,sl)|sl).collect();
+    if email.is_empty() {
+        return redirect_to("/admin/users");
+    }
+    let assigned: Vec<String> =
+        s.db.assign_list()
+            .await
+            .into_iter()
+            .filter(|(e, _)| e == &email)
+            .map(|(_, sl)| sl)
+            .collect();
     let courses: Vec<dc_academy_rust::course::Course> = s.catalog.read().await.courses.clone();
-    Html(dc_academy_rust::admin_render::access_page(&email, &courses, &assigned, &session_email(&s, &headers).await)).into_response()
+    Html(dc_academy_rust::admin_render::access_page(
+        &email,
+        &courses,
+        &assigned,
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
 
-async fn admin_access_save(State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String,String>>) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+async fn admin_access_save(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
     let slug = f.get("slug").cloned().unwrap_or_default();
     let act = f.get("act").cloned().unwrap_or_default();
-    if email.is_empty() || slug.is_empty() { return redirect_to("/admin/users"); }
+    if email.is_empty() || slug.is_empty() {
+        return redirect_to("/admin/users");
+    }
     let res = if act == "del" {
         s.db.assign_del(&email, &slug).await
     } else {
         s.db.assign_add(&email, &slug).await
     };
-    let msg = if res.is_ok() { "akses%20berhasil%20diubah" } else { "gagal%20ubah%20akses" };
+    let msg = if res.is_ok() {
+        "akses%20berhasil%20diubah"
+    } else {
+        "gagal%20ubah%20akses"
+    };
     redirect_to(&format!("/admin/access?email={}&msg={}", email, msg))
 }
 
@@ -1029,11 +1578,19 @@ async fn main() {
             serde_json::from_str(&lessons_json).unwrap_or_default();
         if let Some(c) = catalog.courses.iter_mut().find(|c| c.slug == slug) {
             c.title = title;
-            if !sku.is_empty() { c.sku = sku; }
-            if !lessons.is_empty() { c.lessons = lessons; }
+            if !sku.is_empty() {
+                c.sku = sku;
+            }
+            if !lessons.is_empty() {
+                c.lessons = lessons;
+            }
         } else {
             catalog.courses.push(dc_academy_rust::course::Course {
-                slug: slug.clone(), sku, title, lessons, gate: None,
+                slug: slug.clone(),
+                sku,
+                title,
+                lessons,
+                gate: None,
             });
         }
     }
@@ -1055,7 +1612,10 @@ async fn main() {
         .route("/courses", get(courses))
         .route("/courses/{slug}", get(course_detail))
         .route("/courses/{slug}/lessons/{lid}", get(lesson_detail))
-        .route("/courses/{slug}/lessons/{lid}/videos/{vi}", get(lesson_video))
+        .route(
+            "/courses/{slug}/lessons/{lid}/videos/{vi}",
+            get(lesson_video),
+        )
         .route("/courses/{slug}/complete", post(complete))
         .route("/courses/{slug}/quiz", post(quiz))
         .route("/courses/{slug}/certificate", get(certificate))

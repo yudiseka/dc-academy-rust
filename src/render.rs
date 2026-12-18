@@ -250,7 +250,11 @@ pub fn sanity(html: &str) -> Result<(), String> {
 
 /// Halaman depan (landing) — tema navy + kuning, responsif.
 /// Menu: Home, Dashboard, Login/Logout. Konten harga/program dari data resmi.
-pub fn home_page(products: &[Product], email: Option<&str>) -> String {
+pub fn home_page(
+    products: &[Product],
+    email: Option<&str>,
+    top: &[(String, String, String, i64)],
+) -> String {
     let logged_in = email
         .map(|e| !e.is_empty() && e != "guest")
         .unwrap_or(false);
@@ -259,16 +263,18 @@ pub fn home_page(products: &[Product], email: Option<&str>) -> String {
     } else {
         format!("<a href='/login'>Login</a>")
     };
+    // 10 course paling banyak diikuti (proxy paling banyak ditonton).
+    // Fallback: produk aktif bila agregat kosong (mis. DB belum terisi).
+    let by_sku: std::collections::HashMap<&str, &Product> =
+        products.iter().map(|p| (p.sku.as_str(), p)).collect();
     let active = products
         .iter()
         .filter(|p| p.status == "active")
         .collect::<Vec<_>>();
-
-    // Featured course cards (maks 6) — harga dikutip dari sumber, tidak diubah.
-    let cards =
+    let cards = if top.is_empty() {
         active
             .iter()
-            .take(6)
+            .take(10)
             .map(|p| {
                 let tag = match p.kind {
                     Kind::Course => "Program",
@@ -276,15 +282,34 @@ pub fn home_page(products: &[Product], email: Option<&str>) -> String {
                     Kind::Service => "Layanan",
                 };
                 format!(
-            "<article class='ccard'><div class='ctop'><span class='pill'>{tag}</span></div>\
+                "<article class='ccard'><div class='ctop'><span class='pill'>{tag}</span></div>\
 <div class='cbody'><span class='cat'>{cat}</span><h3>{name}</h3>\
-<div class='cmeta'><span>★ Rating</span><span>◆ {seg}</span></div>\
+<div class='cmeta'><span>◆ {seg}</span></div>\
 <div class='cprice'>{price}</div>\
 <a class='btn cta' href='/p/{slug}'>Lihat Detail →</a></div></article>",
-            tag=tag, cat=esc(&p.category), name=esc(&p.name), seg=esc(&p.segment),
-            price=esc(&p.price_label()), slug=esc(&p.slug))
+                tag=tag, cat=esc(&p.category), name=esc(&p.name), seg=esc(&p.segment),
+                price=esc(&p.price_label()), slug=esc(&p.slug))
             })
-            .collect::<String>();
+            .collect::<String>()
+    } else {
+        top.iter().map(|(slug, title, sku, n)| {
+            let prod = by_sku.get(sku.as_str()).copied();
+            let (cat, price, label) = match prod {
+                Some(p) => (esc(&p.category), esc(&p.price_label()), "Lihat Detail →".to_string()),
+                None => (String::new(), String::new(), "Buka Kursus →".to_string()),
+            };
+            let price_html = if price.is_empty() { String::new() } else {
+                format!("<div class='cprice'>{price}</div>", price=price)
+            };
+            format!(
+                "<article class='ccard'><div class='ctop'><span class='pill'>Terpopuler</span></div>\
+<div class='cbody'><span class='cat'>{cat}</span><h3>{title}</h3>\
+<div class='cmeta'><span>◉ {n} peserta</span></div>\
+{price_html}<a class='btn cta' href='/courses/{slug}'>{label}</a></div></article>",
+                cat=cat, title=esc(title), n=n, price_html=price_html,
+                slug=esc(slug), label=label)
+        }).collect::<String>()
+    };
 
     // Program/kategori unik dari data.
     let mut cats: Vec<&str> = active.iter().map(|p| p.category.as_str()).collect();
@@ -345,6 +370,8 @@ a{{color:inherit;text-decoration:none}}h1,h2,h3,h4{{line-height:1.2}}
 .cmeta{{display:flex;gap:12px;font-size:12px;color:#8a96a6;margin-bottom:12px}}
 .cprice{{font-size:19px;font-weight:800;color:#0b1f33;margin-bottom:14px}}
 .cta{{text-align:center;width:100%}}
+.more{{text-align:center;margin:26px 0 0}}
+.more .btn{{background:transparent;color:#ffd35c;border:2px solid #ffd35c}}
 .statsbar{{background:#0b1f33;color:#fff;padding:34px 0}}
 .statsbar .wrap{{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px;text-align:center}}
 .statsbar b{{font-size:34px;color:#ffd35c;display:block}} .statsbar span{{font-size:13px;color:#c7d3e0}}
@@ -401,9 +428,10 @@ a{{color:inherit;text-decoration:none}}h1,h2,h3,h4{{line-height:1.2}}
 </div></div></section>
 
 <section class=sec><div class=wrap>
-<h2 class=h2>Program Pilihan</h2>
-<p class=sub>Harga dikutip langsung dari sumber data resmi.</p>
+<h2 class=h2>Paling Banyak Ditonton</h2>
+<p class=sub>10 kursus dengan peserta terbanyak. Pilih program, daftar, lalu akses materi Anda.</p>
 <div class=grid>{cards}</div>
+<p class=more><a class="btn ghost" href='/katalog'>Lihat semua program di Katalog →</a></p>
 </div></section>
 
 <section class=statsbar><div class=wrap>
