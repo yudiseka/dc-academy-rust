@@ -230,6 +230,8 @@ pub fn admin_subnav(active: &str) -> String {
     let items = [
         ("users", "/admin", "User"),
         ("crm", "/admin/crm", "CRM Email"),
+        ("campaign", "/admin/campaign", "Campaign"),
+        ("automation", "/admin/automation", "Automation"),
         ("access", "/admin/access", "Akses"),
         ("courses", "/admin/courses", "Course"),
         ("content", "/admin/content", "Isi Course"),

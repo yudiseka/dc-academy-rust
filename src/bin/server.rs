@@ -1891,6 +1891,141 @@ async fn main() {
         db: db.clone(),
         auth: Arc::new(AuthState::new(&root, db)),
     };
+
+// ---- Campaign & Automation admin handlers ----
+async fn admin_campaign(
+    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let msg = q.get("msg").map(|x| x.as_str());
+    let rows = s.db.crm_campaigns().await;
+    Html(dc_academy_rust::admin_render::campaign_page(&rows, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+async fn admin_campaign_edit(
+    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let row = if id > 0 { s.db.crm_campaign_get(id).await } else { None };
+    let msg = q.get("msg").map(|x| x.as_str());
+    Html(dc_academy_rust::admin_render::campaign_edit(row.as_ref(), msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+async fn admin_campaign_save(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
+    let id = get("id").parse::<i64>().unwrap_or(0);
+    let title = get("title");
+    if title.is_empty() { return redirect_to("/admin/campaign/edit?id=0&msg=judul%20kosong"); }
+    let r = s.db.crm_campaign_put(id, &title, &get("slug"), &get("status"), &get("subject"), &get("pre_header"), f.get("body").map(|x| x.as_str()).unwrap_or("")).await;
+    match r {
+        Ok(_) => redirect_to("/admin/campaign?msg=campaign%20disimpan"),
+        Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_campaign_delete(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
+    match s.db.crm_campaign_del(get("id").parse::<i64>().unwrap_or(0)).await {
+        Ok(_) => redirect_to("/admin/campaign?msg=campaign%20dihapus"),
+        Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_automation(
+    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let msg = q.get("msg").map(|x| x.as_str());
+    let rows = s.db.crm_automations().await;
+    Html(dc_academy_rust::admin_render::automation_page(&rows, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+async fn admin_automation_edit(
+    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let row = if id > 0 { s.db.crm_automation_get(id).await } else { None };
+    let tags: Vec<(i64, String)> = s.db.crm_groups("tag").await.iter().map(|(i, n, _)| (*i, n.clone())).collect();
+    let tag_map: Vec<(i64, i64)> = {
+        let mut m = vec![];
+        if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
+            if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
+                if let Some(ts) = gj["tags"].as_array() {
+                    for t in ts {
+                        let sid = t["id"].as_i64().unwrap_or(0);
+                        let nm = t["name"].as_str().unwrap_or("");
+                        if let Some((lid, _)) = tags.iter().find(|(_, n)| n == nm) { m.push((sid, *lid)); }
+                    }
+                }
+            }
+        }
+        m
+    };
+    let msg = q.get("msg").map(|x| x.as_str());
+    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+async fn admin_automation_save(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
+    let id = get("id").parse::<i64>().unwrap_or(0);
+    let title = get("title");
+    if title.is_empty() { return redirect_to("/admin/automation/edit?id=0&msg=judul%20kosong"); }
+    let tags: Vec<serde_json::Value> = f.iter().filter(|(k, _)| k.as_str() == "trigger_tags")
+        .map(|(_, v)| serde_json::json!(v.parse::<i64>().unwrap_or(0))).collect();
+    let settings = serde_json::json!({
+        "tags": tags, "select_type": get("select_type"),
+        "run_multiple": get("run_multiple"), "__force_run_actions": get("force"),
+    }).to_string();
+    let conditions = serde_json::json!({ "run_multiple": get("run_multiple") }).to_string();
+    let subs = if id > 0 { s.db.crm_automation_get(id).await.and_then(|v| v["subscribers_count"].as_i64()).unwrap_or(0) } else { 0 };
+    let local_tags: Vec<(i64, String)> = s.db.crm_groups("tag").await.iter().map(|(i, n, _)| (*i, n.clone())).collect();
+    let mut src_ids: Vec<String> = vec![];
+    if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
+        if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
+            if let Some(ts) = gj["tags"].as_array() {
+                for v in &tags {
+                    let lid = v.as_i64().unwrap_or(0);
+                    if let Some(nm) = local_tags.iter().find(|(i, _)| *i == lid).map(|(_, n)| n) {
+                        if let Some(sid) = ts.iter().find(|t| t["name"].as_str() == Some(nm.as_str())).and_then(|t| t["id"].as_i64()) { src_ids.push(sid.to_string()); }
+                    }
+                }
+            }
+        }
+    }
+    let src = src_ids.join(",");
+    let r = s.db.crm_automation_put(id, &title, &get("status"), &conditions, &settings, subs, &get("description"), &src).await;
+    match r {
+        Ok(_) => redirect_to("/admin/automation?msg=automation%20disimpan"),
+        Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
+    }
+}
+
+async fn admin_automation_delete(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
+    match s.db.crm_automation_del(get("id").parse::<i64>().unwrap_or(0)).await {
+        Ok(_) => redirect_to("/admin/automation?msg=automation%20dihapus"),
+        Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
+    }
+}
+
     let app = Router::new()
         .route("/healthz", get(health))
         .route("/", get(index))
@@ -1917,6 +2052,14 @@ async fn main() {
         .route("/admin", get(admin_dashboard))
         .route("/admin/users", get(admin_users))
         .route("/admin/crm", get(admin_crm))
+        .route("/admin/campaign", get(admin_campaign))
+        .route("/admin/campaign/edit", get(admin_campaign_edit))
+        .route("/admin/campaign/save", post(admin_campaign_save))
+        .route("/admin/campaign/delete", post(admin_campaign_delete))
+        .route("/admin/automation", get(admin_automation))
+        .route("/admin/automation/edit", get(admin_automation_edit))
+        .route("/admin/automation/save", post(admin_automation_save))
+        .route("/admin/automation/delete", post(admin_automation_delete))
         .route("/admin/crm/contact", get(admin_crm_contact_edit).post(admin_crm_contact))
         .route("/admin/crm/import", get(admin_crm_import).post(admin_crm_import_run))
         .route("/admin/crm/contact/delete", post(admin_crm_contact_delete))

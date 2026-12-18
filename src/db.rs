@@ -70,6 +70,8 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_tags (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_automations (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, trigger_name VARCHAR(64) NOT NULL DEFAULT 'fluentcrm_contact_added_to_tags', status VARCHAR(32) NOT NULL DEFAULT 'draft', conditions VARCHAR(2048) NOT NULL DEFAULT '', settings VARCHAR(2048) NOT NULL DEFAULT '', subscribers_count INT NOT NULL DEFAULT 0, description VARCHAR(2048) NOT NULL DEFAULT '', source_tag_ids VARCHAR(512) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_override (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', lessons_json MEDIUMTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_login_attempt (email VARCHAR(255) PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         ] {
@@ -611,6 +613,77 @@ impl Db {
         conn.exec_drop("DELETE FROM dc_crm_contact_list WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
         conn.exec_drop("DELETE FROM dc_crm_contact_tag WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    // ---- Campaign & Automation (konsep FluentCRM, data lokal) ----
+    fn esc_sql(v: &str) -> String { v.replace("'", "''") }
+
+    pub async fn crm_campaigns(&self) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT id,title,slug,status,subject,pre_header,body,stats,created_at,updated_at FROM dc_crm_campaigns ORDER BY id DESC").await {
+            Ok(rows) => rows.iter().map(|r| serde_json::json!({
+                "id": i64v(r,0), "title": s(r,1), "slug": s(r,2), "status": s(r,3),
+                "subject": s(r,4), "pre_header": s(r,5), "body": s(r,6), "stats": s(r,7),
+                "created_at": s(r,8), "updated_at": s(r,9),
+            })).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn crm_campaign_get(&self, id: i64) -> Option<Value> {
+        let mut conn = self.pool.get_conn().await.ok()?;
+        let r: Option<Row> = conn.query_first(format!("SELECT id,title,slug,status,subject,pre_header,body,stats,created_at,updated_at FROM dc_crm_campaigns WHERE id={}", id)).await.ok()?;
+        r.map(|r| serde_json::json!({
+            "id": i64v(&r,0), "title": s(&r,1), "slug": s(&r,2), "status": s(&r,3),
+            "subject": s(&r,4), "pre_header": s(&r,5), "body": s(&r,6), "stats": s(&r,7),
+            "created_at": s(&r,8), "updated_at": s(&r,9),
+        }))
+    }
+
+    pub async fn crm_campaign_put(&self, id: i64, title: &str, slug: &str, status: &str, subject: &str, pre: &str, body: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let e = Self::esc_sql;
+        conn.exec_drop(format!("INSERT INTO dc_crm_campaigns(id,title,slug,status,subject,pre_header,body,created_at,updated_at) VALUES({id},'{t}','{sl}','{st}','{su}','{pr}','{bo}',NOW(),NOW()) ON DUPLICATE KEY UPDATE title='{t}',slug='{sl}',status='{st}',subject='{su}',pre_header='{pr}',body='{bo}',updated_at=NOW()",
+            id=id, t=e(title), sl=e(slug), st=e(status), su=e(subject), pr=e(pre), bo=e(body)), ()).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn crm_campaign_del(&self, id: i64) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_campaigns WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn crm_automations(&self) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT id,title,trigger_name,status,conditions,settings,subscribers_count,description,source_tag_ids,created_at,updated_at FROM dc_crm_automations ORDER BY id DESC").await {
+            Ok(rows) => rows.iter().map(|r| serde_json::json!({
+                "id": i64v(r,0), "title": s(r,1), "trigger": s(r,2), "status": s(r,3),
+                "conditions": s(r,4), "settings": s(r,5), "subscribers_count": i64v(r,6),
+                "description": s(r,7), "source_tag_ids": s(r,8), "created_at": s(r,9), "updated_at": s(r,10),
+            })).collect(),
+            Err(_) => vec![],
+        }
+    }
+
+    pub async fn crm_automation_get(&self, id: i64) -> Option<Value> {
+        let mut conn = self.pool.get_conn().await.ok()?;
+        let r: Option<Row> = conn.query_first(format!("SELECT id,title,trigger_name,status,conditions,settings,subscribers_count,description,source_tag_ids,created_at,updated_at FROM dc_crm_automations WHERE id={}", id)).await.ok()?;
+        r.map(|r| serde_json::json!({
+            "id": i64v(&r,0), "title": s(&r,1), "trigger": s(&r,2), "status": s(&r,3),
+            "conditions": s(&r,4), "settings": s(&r,5), "subscribers_count": i64v(&r,6),
+            "description": s(&r,7), "source_tag_ids": s(&r,8), "created_at": s(&r,9), "updated_at": s(&r,10),
+        }))
+    }
+
+    pub async fn crm_automation_put(&self, id: i64, title: &str, status: &str, conditions: &str, settings: &str, subs: i64, desc: &str, src_ids: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let e = Self::esc_sql;
+        conn.exec_drop(format!("INSERT INTO dc_crm_automations(id,title,status,conditions,settings,subscribers_count,description,source_tag_ids,created_at,updated_at) VALUES({id},'{t}','{st}','{co}','{se}',{su},'{de}','{si}',NOW(),NOW()) ON DUPLICATE KEY UPDATE title='{t}',status='{st}',conditions='{co}',settings='{se}',subscribers_count={su},description='{de}',source_tag_ids='{si}',updated_at=NOW()",
+            id=id, t=e(title), st=e(status), co=e(conditions), se=e(settings), su=subs, de=e(desc), si=e(src_ids)), ()).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn crm_automation_del(&self, id: i64) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,)).await.map_err(|e| e.to_string())
     }
 
     pub async fn crm_allowed_emails(&self) -> Vec<String> {

@@ -605,3 +605,126 @@ pub fn crm_import_page(
     );
     shell_admin("Admin — Impor Kontak CRM", &body, email)
 }
+
+// ---- Campaign & Automation: daftar + editor (konsep FluentCRM) ----
+fn status_badge(st: &str) -> String {
+    let cls = match st { "published" => "ok", "archived" => "info", _ => "warn" };
+    format!("<span class='badge {cls}'>{st}</span>", cls = cls, st = esc(st))
+}
+
+pub fn campaign_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
+    let body_rows: String = rows.iter().map(|r| {
+        let id = r["id"].as_i64().unwrap_or(0);
+        format!("<tr><td><b>{t}</b><div class=small>/{sl}</div></td><td>{sb}</td>\
+<td>{su}<div class=small>{ph}</div></td><td class=small>{up}</td>\
+<td><div class=actions><a class='btn-sm' href='/admin/campaign/edit?id={id}'>edit</a>\
+<form class=inline-form method=post action='/admin/campaign/delete'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
+<button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus campaign ini?')\">hapus</button></form></div></td></tr>",
+            t = esc(r["title"].as_str().unwrap_or("")), sl = esc(r["slug"].as_str().unwrap_or("")),
+            sb = status_badge(r["status"].as_str().unwrap_or("draft")),
+            su = esc(r["subject"].as_str().unwrap_or("")), ph = esc(r["pre_header"].as_str().unwrap_or("")),
+            up = esc(r["updated_at"].as_str().unwrap_or("")), id = id)
+    }).collect();
+    let empty = if rows.is_empty() { "<div class=empty>Belum ada campaign. Import dari FluentCRM atau buat baru.</div>" } else { "" };
+    let body = format!("<div class=subnav-h>{sub}</div>{note}\
+<div class=sec><div class=sec-h><h2>Campaign <span class=muted>({n})</span></h2>\
+<a class='btn-sm' href='/admin/campaign/edit?id=0'>+ Campaign baru</a></div>\
+{empty}<div class=table-wrap><table class=tbl><thead><tr><th>Judul</th><th>Status</th>\
+<th>Subject email</th><th>Diperbarui</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>",
+        sub = crate::design::admin_subnav("campaign"), note = note(msg), n = rows.len(), empty = empty, rows = body_rows);
+    shell_admin("Admin — Campaign", &body, email)
+}
+
+pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &str, csrf: &str) -> String {
+    let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
+    let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
+    let st = g("status");
+    let opt = |v: &str, lb: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if st == v { " selected" } else { "" });
+    let body = format!("<div class=subnav-h>{sub}</div>{note}\
+<div class=formcard><form method=post action='/admin/campaign/save'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
+<div class=form-grid><label>Judul<input name=title value='{title}' required></label>\
+<label>Slug<input name=slug value='{slug}'></label>\
+<label>Status<select name=status>{so}{po}{ao}</select></label>\
+<label>Subject email<input name=subject value='{subject}'></label></div>\
+<label>Pre-header<input name=pre_header value='{pre}'></label>\
+<label>Isi email (HTML)<textarea name=body rows=16>{bodytxt}</textarea></label>\
+<div class=actions><button class=btn type=submit>Simpan</button> <a class=ghost href='/admin/campaign'>Batal</a></div>\
+</form></div>",
+        sub = crate::design::admin_subnav("campaign"), note = note(msg), id = id, csrf = esc(csrf),
+        title = esc(g("title")), slug = esc(g("slug")), subject = esc(g("subject")), pre = esc(g("pre_header")),
+        so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
+        bodytxt = esc_textarea(g("body")));
+    shell_admin("Admin — Edit Campaign", &body, email)
+}
+
+pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
+    let body_rows: String = rows.iter().map(|r| {
+        let id = r["id"].as_i64().unwrap_or(0);
+        let trig: serde_json::Value = serde_json::from_str(r["settings"].as_str().unwrap_or("{}")).unwrap_or_default();
+        let tags = trig["tags"].as_array().map(|a| a.len()).unwrap_or(0);
+        format!("<tr><td><b>{t}</b><div class=small>{id}</div></td><td>{sb}</td>\
+<td>{trig}<div class=small>{tags} tag pemicu</div></td><td>{sub}</td><td class=small>{up}</td>\
+<td><div class=actions><a class='btn-sm' href='/admin/automation/edit?id={id}'>edit</a>\
+<form class=inline-form method=post action='/admin/automation/delete'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
+<button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus automation ini?')\">hapus</button></form></div></td></tr>",
+            t = esc(r["title"].as_str().unwrap_or("")), id = id,
+            sb = status_badge(r["status"].as_str().unwrap_or("draft")),
+            trig = esc(r["trigger"].as_str().unwrap_or("")), tags = tags,
+            sub = r["subscribers_count"].as_i64().unwrap_or(0),
+            up = esc(r["updated_at"].as_str().unwrap_or("")))
+    }).collect();
+    let empty = if rows.is_empty() { "<div class=empty>Belum ada automation.</div>" } else { "" };
+    let body = format!("<div class=subnav-h>{sub}</div>{note}\
+<div class=sec><div class=sec-h><h2>Automation <span class=muted>({n})</span></h2>\
+<a class='btn-sm' href='/admin/automation/edit?id=0'>+ Automation baru</a></div>\
+{empty}<div class=table-wrap><table class=tbl><thead><tr><th>Judul</th><th>Status</th>\
+<th>Trigger</th><th>Kontak</th><th>Diperbarui</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>",
+        sub = crate::design::admin_subnav("automation"), note = note(msg), n = rows.len(), empty = empty, rows = body_rows);
+    shell_admin("Admin — Automation", &body, email)
+}
+
+pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], msg: Option<&str>, email: &str, csrf: &str) -> String {
+    let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
+    let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
+    let st = g("status");
+    let settings: serde_json::Value = serde_json::from_str(g("settings")).unwrap_or_default();
+    let conditions: serde_json::Value = serde_json::from_str(g("conditions")).unwrap_or_default();
+    let src_ids: Vec<i64> = g("source_tag_ids").split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let sel: Vec<String> = if src_ids.is_empty() {
+        settings["tags"].as_array().map(|a| a.iter().map(|v| v.as_i64().unwrap_or(v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0))).map(|x| x.to_string()).collect()).unwrap_or_default()
+    } else {
+        src_ids.iter().filter_map(|sid| tag_map.iter().find(|(s, _)| s == sid).map(|(_, l)| l.to_string())).collect()
+    };
+    let tag_opts: String = tags.iter().map(|(tid, name)| {
+        let on = if sel.contains(&tid.to_string()) { " checked" } else { "" };
+        format!("<label class=chk><input type=checkbox name=trigger_tags value='{tid}'{on}> {name}</label>", tid = tid, on = on, name = esc(name))
+    }).collect();
+    let run = settings["run_multiple"].as_str().unwrap_or_else(|| conditions["run_multiple"].as_str().unwrap_or("no"));
+    let force = settings["__force_run_actions"].as_str().unwrap_or("no");
+    let any = settings["select_type"].as_str().unwrap_or("any");
+    let opt = |v: &str, lb: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if st == v { " selected" } else { "" });
+    let selopt = |v: &str, lb: &str, cur: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if cur == v { " selected" } else { "" });
+    let body = format!("<div class=subnav-h>{sub}</div>{note}\
+<div class=formcard><form method=post action='/admin/automation/save'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
+<div class=form-grid><label>Judul<input name=title value='{title}' required></label>\
+<label>Status<select name=status>{so}{po}{ao}</select></label>\
+<label>Trigger<select name=trigger>{tr}</select></label></div>\
+<div class=sec-h><h3>Ketika kontak masuk ke tag</h3></div>\
+<div class=seg-items>{tag_opts}</div>\
+<div class=form-grid><label>Jalankan<select name=select_type>{any}{all}</select></label>\
+<label>Jalankan berulang<select name=run_multiple>{rno}{ryes}</select></label>\
+<label>Abaiarkan status kontak<select name=force>{fno}{fyes}</select></label></div>\
+<label>Deskripsi<textarea name=description rows=3>{desc}</textarea></label>\
+<div class=actions><button class=btn type=submit>Simpan</button> <a class=ghost href='/admin/automation'>Batal</a></div>\
+</form></div>",
+        sub = crate::design::admin_subnav("automation"), note = note(msg), id = id, csrf = esc(csrf),
+        title = esc(g("title")), so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
+        tr = "<option value='fluentcrm_contact_added_to_tags'>Tag Applied — kontak masuk ke tag</option>",
+        tag_opts = tag_opts, any = selopt("any", "Salah satu tag (any)", any), all = selopt("all", "Semua tag (all)", any),
+        rno = selopt("no", "Sekali", run), ryes = selopt("yes", "Setiap kali", run),
+        fno = selopt("no", "Tidak", force), fyes = selopt("yes", "Ya", force),
+        desc = esc_textarea(g("description")));
+    shell_admin("Admin — Edit Automation", &body, email)
+}
