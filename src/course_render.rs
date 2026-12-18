@@ -470,20 +470,21 @@ pub fn admin_page(
             )
         })
         .collect();
+    let subnav = crate::design::admin_subnav("users");
     let watch_table = if watch.is_empty() {
-        "<p class=muted>Belum ada durasi tonton tercatat.</p>".to_string()
+        "<div class='empty'><span class=ic>▤</span><b>Belum ada durasi tonton tercatat.</b></div>"
+            .to_string()
     } else {
-        format!("<table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table>", watch_rows)
+        format!("<div class=table-wrap><table class=tbl><thead><tr><th>Email</th><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table></div>", watch_rows)
     };
     render_shell("Admin — Progres Peserta", &format!(
-        "<div class=sec><div class=sec-h><h2>Admin — Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
-<div style='margin-bottom:14px'><a class=btn href='/admin/progress'>Tabel Progres →</a> <a class=btn href='/admin/user-report'>Report User →</a> <a class=btn href='/admin/access'>Kelola Akses Course →</a> <a class=btn href='/admin/content'>Kelola Isi Course →</a> <a class=btn href='/admin/users'>Kelola User →</a> <a class=btn href='/admin/courses'>Kelola Course →</a></div>\
+        "{subnav}\
+<div class=sec><div class=sec-h><h2>Progres Seluruh Peserta</h2><span class=see>{email}</span></div>\
 <div class=cards><div class=card><div class=sub>Peserta terdaftar</div><h3>{users}</h3></div>\
 <div class=card><div class=sub>Total lesson diselesaikan</div><h3>{done}</h3></div>\
 <div class=card><div class=sub>Total lesson tersedia</div><h3>{total}</h3></div></div></div>\
-<div class=sec><p>Tabel progres seluruh peserta dipindah ke <a href='/admin/progress'>halaman Tabel Progres</a> (bisa difilter per email & course).</p></div>\
 <div class=sec><div class=sec-h><h2>Durasi Tonton Video per Minggu</h2><span class=see>Week = Senin UTC</span></div>{watch_table}</div>",
-        email=esc(email), users=rows.len(), done=done_all, total=total_lessons, watch_table=watch_table), Some(email), true)
+        subnav=subnav, email=esc(email), users=rows.len(), done=done_all, total=total_lessons, watch_table=watch_table), Some(email), true)
 }
 
 /// Halaman progres pribadi user (HTML, bukan JSON).
@@ -586,30 +587,44 @@ pub fn admin_progress_page(
         .iter()
         .map(|c| format!("<th>{}</th>", esc(&c.title)))
         .collect::<String>();
-    let body = rows.iter()
+    let body = rows
+        .iter()
         .filter(|(e, _)| flt_emails.is_empty() || flt_emails.iter().any(|x| x == e))
         .map(|(e, v)| {
             let p: crate::course::Progress = serde_json::from_value(v.clone()).unwrap_or_default();
-            let cells = shown_courses.iter().map(|c| {
-                let n = p.percent(c);
-                let color = if n >= 100 { "#2ecc71" } else if n > 0 { "#ffd86b" } else { "#eef0f2" };
-                format!("<td style='text-align:center'><span style='display:inline-block;min-width:38px;padding:3px 6px;border-radius:7px;background:{color}'>{n}%</span></td>")
-            }).collect::<String>();
-            format!("<tr><td>{}</td>{}<td><b>{}</b></td></tr>", esc(e), cells, p.completed.len())
-        }).collect::<String>();
+            let cells = shown_courses
+                .iter()
+                .map(|c| {
+                    let n = p.percent(c);
+                    let cls = if n >= 100 {
+                        "full"
+                    } else if n > 0 {
+                        "part"
+                    } else {
+                        "none"
+                    };
+                    format!("<td class=num><span class='pctcell {cls}'>{n}%</span></td>")
+                })
+                .collect::<String>();
+            format!(
+                "<tr><td>{}</td>{}<td><b>{}</b></td></tr>",
+                esc(e),
+                cells,
+                p.completed.len()
+            )
+        })
+        .collect::<String>();
 
     let html = format!(
-        "<div class=sec><div class=sec-h><h2>Tabel Progres Peserta</h2><span class=see>{email}</span></div>\
-<div style='margin-bottom:14px'><a class=btn href='/admin'>← Admin</a> <a class=btn href='/admin/user-report'>Report User →</a></div>\
-<form method=get action='/admin/progress' style='display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px'>\
-<label>Email (bisa pilih banyak)<br><select name='emails[]' multiple size=6 style='padding:6px;min-width:240px'>{eo}</select></label>\
-<label>Course (bisa pilih banyak)<br><select name='courses[]' multiple size=6 style='padding:6px;min-width:240px'>{co}</select></label>\
-<div>{empty_hint}<br><button class=btn type=submit>Terapkan</button> <a class=btn href='/admin/progress'>Reset</a></div></form>\
+        "{subnav}<div class=sec><div class=sec-h><h2>Tabel Progres Peserta</h2><span class=see>{email}</span></div>\
+<form method=get action='/admin/progress' class=filterform>\
+<label>Email (bisa pilih banyak)<br><select name='emails[]' multiple size=6>{eo}</select></label>\
+<label>Course (bisa pilih banyak)<br><select name='courses[]' multiple size=6>{co}</select></label>\
+<div>{empty_hint}<br><div class=actions><button class=btn type=submit>Terapkan</button> <a class=ghost href='/admin/progress'>Reset</a></div></div></form>\
 <p class=muted>Tahan Ctrl (Windows) / Cmd (Mac) untuk memilih lebih dari satu.</p>\
-<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'>\
-<thead><tr style='border-bottom:2px solid #eef0f2'><th>Email</th>{heads}<th>Selesai</th></tr></thead>\
+<div class=scroll-x><table class=tbl><thead><tr><th>Email</th>{heads}<th class=num>Selesai</th></tr></thead>\
 <tbody>{body}</tbody></table></div></div>",
-        email=esc(email), eo=email_opts, co=course_opts, empty_hint=empty_hint, heads=heads, body=body);
+        subnav=crate::design::admin_subnav("progress"), email=esc(email), eo=email_opts, co=course_opts, empty_hint=empty_hint, heads=heads, body=body);
     render_shell("Admin — Tabel Progres", &html, Some(email), true)
 }
 
@@ -668,9 +683,9 @@ pub fn admin_user_report_page(
         })
         .collect::<String>();
     let watch_table = if watch.is_empty() {
-        "<p class=muted>Belum ada durasi tonton untuk user ini.</p>".to_string()
+        "<div class='empty'><span class=ic>▤</span><b>Belum ada durasi tonton untuk user ini.</b></div>".to_string()
     } else {
-        format!("<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table></div>", wr)
+        format!("<div class=scroll-x><table class=tbl><thead><tr><th>Minggu</th><th>Course</th><th>Video</th><th>Durasi</th></tr></thead><tbody>{}</tbody></table></div>", wr)
     };
 
     // course yang dipilih user (intersection assigns & katalog)
@@ -703,9 +718,9 @@ pub fn admin_user_report_page(
         for l in &c.lessons {
             for (i, v) in l.videos.iter().enumerate() {
                 let status = if watched.contains(v.youtube_id.as_str()) {
-                    "✓ Ditonton"
+                    "<span class='status-dot on'>✓ Ditonton</span>"
                 } else {
-                    "— Belum"
+                    "<span class='status-dot off'>— Belum</span>"
                 };
                 let skor = v
                     .quiz
@@ -729,9 +744,9 @@ pub fn admin_user_report_page(
         }
     }
     let video_table = if vrows.is_empty() {
-        "<p class=muted>Tidak ada video pada course yang dipilih.</p>".to_string()
+        "<div class='empty'><span class=ic>▤</span><b>Tidak ada video pada course yang dipilih.</b></div>".to_string()
     } else {
-        format!("<div style='overflow-x:auto'><table style='width:100%;border-collapse:collapse;font-size:13px'><thead><tr style='border-bottom:2px solid #eef0f2'><th>Course</th><th>Materi</th><th>Video</th><th>Status Tonton</th><th>Skor Kuis</th></tr></thead><tbody>{}</tbody></table></div>", vrows)
+        format!("<div class=scroll-x><table class=tbl><thead><tr><th>Course</th><th>Materi</th><th>Video</th><th>Status Tonton</th><th>Skor Kuis</th></tr></thead><tbody>{}</tbody></table></div>", vrows)
     };
 
     // ---- Kotak ringkasan ----
@@ -772,7 +787,7 @@ pub fn admin_user_report_page(
         )
     };
     let summary = format!(
-        "<div class=cards style='margin-bottom:14px'>\
+        "<div class=cards>\
 <div class=card><div class=sub>Total Durasi Tonton</div><h3>{}</h3></div>\
 <div class=card><div class=sub>Skor Rata-rata Keseluruhan</div><h3>{}</h3></div>\
 <div class=card><div class=sub>Total Progres (materi selesai)</div><h3>{}</h3></div>\
@@ -793,15 +808,14 @@ pub fn admin_user_report_page(
         )
     };
     let html = format!(
-        "<div class=sec><div class=sec-h><h2>Report User</h2><span class=see>{email}</span></div>\
-<div style='margin-bottom:14px'><a class=btn href='/admin'>← Admin</a> <a class=btn href='/admin/progress'>Tabel Progres →</a></div>\
-<form method=get action='/admin/user-report' style='display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px'>\
-<label>User<br><select name=user onchange='this.form.submit()' style='padding:8px;max-width:320px'>{uo}</select></label>\
-<label>Course (sesuai akses user dipilih)<br><select name=course style='padding:8px;max-width:320px'>{co}</select></label>\
-<button class=btn type=submit>Tampilkan</button></form>{summary}<p>{info}</p>\
-<div class=sec><h3>Durasi Tonton Video per Minggu — {user_email}</h3>{watch_table}</div>\
-<div class=sec><h3>Progress per Video</h3>{video_table}</div></div>",
-        email=esc(email), uo=opts, co=course_opts, summary=summary, info=info, user_email=esc(user_email),
+        "{subnav}<div class=sec><div class=sec-h><h2>Report User</h2><span class=see>{email}</span></div>\
+<form method=get action='/admin/user-report' class=filterform>\
+<label>User<br><select name=user onchange='this.form.submit()'>{uo}</select></label>\
+<label>Course (sesuai akses user dipilih)<br><select name=course>{co}</select></label>\
+<div class=actions><button class=btn type=submit>Tampilkan</button></div></form>{summary}<p class=muted>{info}</p>\
+<div class=sec><div class=sec-h><h3>Durasi Tonton — {user_email}</h3></div>{watch_table}</div>\
+<div class=sec><div class=sec-h><h3>Progress per Video</h3></div>{video_table}</div></div>",
+        subnav=crate::design::admin_subnav("report"), email=esc(email), uo=opts, co=course_opts, summary=summary, info=info, user_email=esc(user_email),
         watch_table=watch_table, video_table=video_table);
     render_shell("Admin — Report User", &html, Some(email), true)
 }

@@ -148,6 +148,37 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 .yellow{background:var(--accent);color:var(--navy);border-radius:12px;padding:16px}
 .done{color:var(--ok);font-weight:800}
 .vid,.lesson-body{margin:14px 0}
+/* Admin: aksi, status, form, subnav */
+.btn-outline-danger{display:inline-flex;align-items:center;justify-content:center;background:#fff;color:#c0392b;border:1px solid #e2b8b3;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;text-decoration:none;cursor:pointer}
+.btn-outline-danger:hover{background:#fff3f2;border-color:#c0392b}
+.btn-sm{display:inline-flex;align-items:center;background:#eef1f5;color:var(--navy);border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}
+.btn-sm:hover{background:#e2e7ee}
+.btn-sm.danger{background:#fff3f2;color:#c0392b;border-color:#e2b8b3}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
+.actions a,.actions form{margin:0}
+.inline-form{display:inline}
+.status-dot{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;white-space:nowrap}
+.status-dot.on{color:var(--ok)}
+.status-dot.off{color:var(--muted)}
+.formrow{margin:0 0 14px}
+.formrow label{display:block;font-size:13px;font-weight:700;color:#374151;margin-bottom:6px}
+.formrow input,.formrow select,.formrow textarea{width:100%;box-sizing:border-box;border:1px solid #d7dce3;border-radius:8px;padding:9px 11px;font:inherit;background:#fff}
+.formrow textarea.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;tab-size:2;white-space:pre}
+.formrow .hint{font-size:12px;color:var(--muted);font-weight:400;margin-top:5px}
+.subnav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.subnav a{display:inline-flex;align-items:center;background:#eef1f5;color:var(--navy);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;text-decoration:none}
+.subnav a:hover{background:#e2e7ee}
+.subnav a.on{background:var(--navy);color:#fff}
+.checklist{max-height:360px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.checklist label{display:flex;gap:8px;padding:6px 0;font-size:13px}
+.num{text-align:right}
+.pctcell{display:inline-block;min-width:38px;padding:3px 6px;border-radius:7px;font-weight:700;font-size:12px}
+.pctcell.full{background:#d6f5e3;color:#137333}
+.pctcell.part{background:#fff0c2;color:#8a6100}
+.pctcell.none{background:#eef0f2;color:#6b7280}
+.filterform{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
+.filterform select{padding:6px;min-width:240px}
+.scroll-x{overflow-x:auto}
 
 @media(max-width:520px){
   .wrap{padding:0 14px}main{padding:20px 0 44px}
@@ -171,6 +202,37 @@ pub fn breadcrumb(items: &[(&str, String)]) -> String {
         })
         .collect();
     format!("<div class=breadcrumb>{}</div>", parts.join(" / "))
+}
+
+/// Sub-navigasi admin — tautan cepat antar halaman kelola.
+pub fn admin_subnav(active: &str) -> String {
+    let items = [
+        ("users", "/admin", "User"),
+        ("access", "/admin/access", "Akses"),
+        ("courses", "/admin/courses", "Course"),
+        ("content", "/admin/content", "Isi Course"),
+        ("durasi", "/admin/durasi", "Durasi"),
+        ("quiz", "/admin/quiz-scores", "Skor Quiz"),
+        ("report", "/admin/user-report", "Report"),
+        ("progress", "/admin/progress", "Progres"),
+    ];
+    let links: String = items
+        .iter()
+        .map(|(key, href, label)| {
+            let on = if *key == active { " on" } else { "" };
+            format!("<a class='{}' href='{}'>{}</a>", on.trim(), href, label)
+        })
+        .collect();
+    format!("<div class=subnav>{}</div>", links)
+}
+
+/// Status aktif/nonaktif yang konsisten.
+pub fn status_label(active: bool) -> &'static str {
+    if active {
+        "<span class='status-dot on'>● Aktif</span>"
+    } else {
+        "<span class='status-dot off'>○ Nonaktif</span>"
+    }
 }
 
 pub fn progress_bar(pct: u8) -> String {
