@@ -179,6 +179,10 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 .filterform{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
 .filterform select{padding:6px;min-width:240px}
 .scroll-x{overflow-x:auto}
+.pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin:14px 0 0}
+.pager .info{font-size:13px;color:var(--muted);margin-right:auto}
+.pager select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:13px}
+@media(max-width:520px){.pager{justify-content:flex-start}.pager .info{width:100%;margin:0 0 4px}}
 
 @media(max-width:520px){
   .wrap{padding:0 14px}main{padding:20px 0 44px}
@@ -186,6 +190,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
   .lesson-videos{padding-left:0}
   .btn,button.btn{min-height:44px}
   input,select,textarea{font-size:16px}
+  .sec-h{flex-wrap:wrap;gap:6px}
+  .sec-h h2{font-size:19px}
+  .subnav{gap:6px;margin-bottom:14px}
+  .subnav a{padding:8px 10px;font-size:12px}
+  .filterform select{min-width:0;width:100%;max-width:100%}
+  .filterform label{width:100%}
+  .table-wrap,.scroll-x{-webkit-overflow-scrolling:touch}
+  .pctcell{min-width:34px;font-size:11px}
+  .badge,.tag{white-space:nowrap}
 }
 "#;
 

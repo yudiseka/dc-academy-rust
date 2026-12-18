@@ -622,8 +622,27 @@ pub fn admin_progress_page(
 <label>Course (bisa pilih banyak)<br><select name='courses[]' multiple size=6>{co}</select></label>\
 <div>{empty_hint}<br><div class=actions><button class=btn type=submit>Terapkan</button> <a class=ghost href='/admin/progress'>Reset</a></div></div></form>\
 <p class=muted>Tahan Ctrl (Windows) / Cmd (Mac) untuk memilih lebih dari satu.</p>\
-<div class=scroll-x><table class=tbl><thead><tr><th>Email</th>{heads}<th class=num>Selesai</th></tr></thead>\
-<tbody>{body}</tbody></table></div></div>",
+<div class=scroll-x><table class=tbl id=progTable><thead><tr><th>Email</th>{heads}<th class=num>Selesai</th></tr></thead>\
+<tbody id=progBody>{body}</tbody></table></div>\
+<div class=pager><span class=info id=progInfo></span>\
+<button class=btn-sm type=button onclick='pgPrev()'>← Sebelumnya</button>\
+<select id=progPage onchange='pgGo()'></select>\
+<button class=btn-sm type=button onclick='pgNext()'>Berikutnya →</button></div></div>\
+<script>
+(function(){{
+  var t=document.getElementById('progBody'), sel=document.getElementById('progPage'),
+      info=document.getElementById('progInfo'), rows=[].slice.call(t.rows), per=50, page=0;
+  var pages=Math.max(1,Math.ceil(rows.length/per));
+  for(var i=0;i<pages;i++){{var o=document.createElement('option');o.value=i;o.textContent='Halaman '+(i+1)+' / '+pages;sel.appendChild(o);}}
+  function show(){{var a=page*per,b=Math.min(a+per,rows.length);
+    for(var i=0;i<rows.length;i++)rows[i].style.display=(i>=a&&i<b)?'':'none';
+    info.textContent='Menampilkan '+(rows.length?(a+1):0)+'–'+b+' dari '+rows.length+' peserta';sel.value=page;}}
+  window.pgGo=function(){{page=parseInt(sel.value,10)||0;show();}};
+  window.pgPrev=function(){{if(page>0){{page--;show();}}}};
+  window.pgNext=function(){{if(page<pages-1){{page++;show();}}}};
+  show();
+}})();
+</script>",
         subnav=crate::design::admin_subnav("progress"), email=esc(email), eo=email_opts, co=course_opts, empty_hint=empty_hint, heads=heads, body=body);
     render_shell("Admin — Tabel Progres", &html, Some(email), true)
 }
