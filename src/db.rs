@@ -71,6 +71,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_campaign_sends (id BIGINT AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '', sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(campaign_id), INDEX(sent_at))",
             "CREATE TABLE IF NOT EXISTS dc_crm_automations (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, trigger_name VARCHAR(64) NOT NULL DEFAULT 'fluentcrm_contact_added_to_tags', status VARCHAR(32) NOT NULL DEFAULT 'draft', conditions VARCHAR(2048) NOT NULL DEFAULT '', settings VARCHAR(2048) NOT NULL DEFAULT '', subscribers_count INT NOT NULL DEFAULT 0, description VARCHAR(2048) NOT NULL DEFAULT '', source_tag_ids VARCHAR(512) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_override (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', lessons_json MEDIUMTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_login_attempt (email VARCHAR(255) PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -684,6 +685,26 @@ impl Db {
     pub async fn crm_automation_del(&self, id: i64) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn campaign_send_log(&self, campaign_id: i64, limit: i64) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let q = format!("SELECT id,email,status,error,sent_at FROM dc_campaign_sends WHERE campaign_id={campaign_id} ORDER BY id DESC LIMIT {limit}", campaign_id=campaign_id, limit=limit);
+        match conn.query(q).await {
+            Ok(rs) => rs.iter().map(|r| serde_json::json!({"id": i64v(r,0), "email": s(r,1), "status": s(r,2), "error": s(r,3), "sent_at": s(r,4)})).collect(),
+            Err(_) => vec![],
+        }
+    }
+    pub async fn campaign_send_count(&self, since: &str) -> i64 {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return 0 };
+        let q = format!("SELECT COUNT(*) FROM dc_campaign_sends WHERE status='ok' AND sent_at >= '{since}'", since=Self::esc_sql(since));
+        match conn.query_first::<i64, _>(q).await { Ok(Some(n)) => n, _ => 0 }
+    }
+    pub async fn campaign_send_add(&self, campaign_id: i64, email: &str, status: &str, error: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let e = Self::esc_sql;
+        conn.exec_drop(format!("INSERT INTO dc_campaign_sends(campaign_id,email,status,error) VALUES({id},'{em}','{st}','{er}')",
+            id=campaign_id, em=e(email), st=e(status), er=e(error)), ()).await.map_err(|x| x.to_string())
     }
 
     pub async fn crm_allowed_emails(&self) -> Vec<String> {

@@ -7,6 +7,7 @@ pub mod course_render;
 pub mod data;
 pub mod db;
 pub mod design;
+pub mod mailer;
 pub mod model;
 pub mod progress_store;
 pub mod render;

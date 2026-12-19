@@ -1892,6 +1892,26 @@ async fn main() {
         auth: Arc::new(AuthState::new(&root, db)),
     };
 
+fn chrono_date_today() -> String {
+    // UTC YYYY-MM-DD dari SystemTime, tanpa dependency chrono.
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let days = secs / 86400;
+    let (y, m, d) = civil_from_days(days);
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
 // ---- Campaign & Automation admin handlers ----
 async fn admin_campaign(
     State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
@@ -1909,7 +1929,10 @@ async fn admin_campaign_edit(
     let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
     let row = if id > 0 { s.db.crm_campaign_get(id).await } else { None };
     let msg = q.get("msg").map(|x| x.as_str());
-    Html(dc_academy_rust::admin_render::campaign_edit(row.as_ref(), msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+    let ready = dc_academy_rust::mailer::SmtpConfig::from_env().is_some();
+    let quota = s.db.campaign_send_count(&chrono_date_today()).await;
+    let log = if id > 0 { s.db.campaign_send_log(id, 20).await } else { vec![] };
+    Html(dc_academy_rust::admin_render::campaign_edit(row.as_ref(), msg, &session_email(&s, &headers).await, &csrf_of(&headers), ready, quota, &log)).into_response()
 }
 
 async fn admin_campaign_save(
@@ -2026,6 +2049,57 @@ async fn admin_automation_delete(
     }
 }
 
+
+async fn campaign_send_common(
+    s: &AppState, headers: &HeaderMap, f: &HashMap<String, String>, segmen: bool,
+) -> axum::response::Response {
+    if !require_admin(s, headers).await { return admin_deny(); }
+    let csrf = csrf_of(headers);
+    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    }
+    let Some(cfg) = dc_academy_rust::mailer::SmtpConfig::from_env() else {
+        return redirect_to("/admin/campaign?msg=SMTP%20belum%20terkonfigurasi");
+    };
+    let id: i64 = f.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let Some(camp) = s.db.crm_campaign_get(id).await else {
+        return redirect_to("/admin/campaign?msg=campaign%20tidak%20ditemukan");
+    };
+    let subject = camp["subject"].as_str().unwrap_or("").to_string();
+    let body = camp["body"].as_str().unwrap_or("").to_string();
+    if subject.is_empty() || body.is_empty() {
+        return redirect_to(&format!("/admin/campaign/edit?id={id}&msg=subject/body%20kosong", id=id));
+    }
+    let quota = s.db.campaign_send_count(&chrono_date_today()).await;
+    let emails: Vec<String> = if segmen {
+        let limit: i64 = f.get("limit").and_then(|v| v.parse().ok()).unwrap_or(25).clamp(1, 200);
+        let left = (200 - quota).min(limit);
+        if left <= 0 { return redirect_to("/admin/campaign?msg=kuota%20harian%20habis"); }
+        s.db.crm_contacts(None, None, 1, left).await.1.iter()
+            .filter_map(|r| r["email"].as_str().map(|x| x.to_string()))
+            .filter(|e| e.contains('@')).collect()
+    } else {
+        vec![f.get("email").map(|x| x.trim().to_string()).unwrap_or_default()]
+            .into_iter().filter(|e| e.contains('@')).collect()
+    };
+    let mut ok = 0; let mut fail = 0;
+    for em in &emails {
+        let html = format!("{}<div style=\"font:12px sans-serif;color:#888;margin-top:24px\"><a href=\"{{unsubscribe_url}}\">Berhenti berlangganan</a></div>", body);
+        match dc_academy_rust::mailer::send(&cfg, em, &subject, &html).await {
+            Ok(_) => { ok += 1; let _ = s.db.campaign_send_add(id, em, "ok", "").await; },
+            Err(e) => { fail += 1; let _ = s.db.campaign_send_add(id, em, "fail", &e).await; },
+        }
+        if segmen { tokio::time::sleep(std::time::Duration::from_millis(1200)).await; }
+    }
+    redirect_to(&format!("/admin/campaign/edit?id={id}&msg=terkirim%20{ok}%20gagal%20{fail}", id=id, ok=ok, fail=fail))
+}
+async fn admin_campaign_send_test(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse { campaign_send_common(&s, &headers, &f, false).await }
+async fn admin_campaign_send_segment(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse { campaign_send_common(&s, &headers, &f, true).await }
+
     let app = Router::new()
         .route("/healthz", get(health))
         .route("/", get(index))
@@ -2055,6 +2129,8 @@ async fn admin_automation_delete(
         .route("/admin/campaign", get(admin_campaign))
         .route("/admin/campaign/edit", get(admin_campaign_edit))
         .route("/admin/campaign/save", post(admin_campaign_save))
+        .route("/admin/campaign/send_test", post(admin_campaign_send_test))
+        .route("/admin/campaign/send_segment", post(admin_campaign_send_segment))
         .route("/admin/campaign/delete", post(admin_campaign_delete))
         .route("/admin/automation", get(admin_automation))
         .route("/admin/automation/edit", get(admin_automation_edit))

@@ -3,3 +3,4 @@ target/
 .env
 data/enrollments.json
 data/progress/
+secrets/*.env

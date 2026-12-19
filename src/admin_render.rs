@@ -635,11 +635,25 @@ pub fn campaign_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str,
     shell_admin("Admin — Campaign", &body, email)
 }
 
-pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &str, csrf: &str, smtp_ready: bool, quota: i64, log: &[serde_json::Value]) -> String {
     let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
     let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
     let st = g("status");
     let opt = |v: &str, lb: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if st == v { " selected" } else { "" });
+    let sendpanel = if id == 0 { String::new() } else {
+        let logrows = log.iter().map(|l| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            l["sent_at"].as_str().unwrap_or(""), l["email"].as_str().unwrap_or(""),
+            l["status"].as_str().unwrap_or(""), l["error"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("");
+        let st = if smtp_ready {
+            format!("<div class=note>SMTP aktif · kuota hari ini: {quota}/200</div>\
+<div class=actions><form class=inline-form method=post action='/admin/campaign/send_test'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'><input name=email type=email placeholder='email uji' required><button class=btn type=submit>Kirim Uji</button></form>\
+<form class=inline-form method=post action='/admin/campaign/send_segment'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'><input name=limit type=number min=1 max=200 value=25><button class=btn type=submit>Kirim ke Segmen</button></form></div>\
+<div class=sec-h><h3>Log pengiriman</h3></div><table class=tbl><tr><th>Waktu</th><th>Email</th><th>Status</th><th>Error</th></tr>{logrows}</table>", csrf=esc(&csrf), id=id, quota=quota, logrows=logrows)
+        } else {
+            "<div class=note>SMTP belum terkonfigurasi. Isi SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM di env layanan.</div>".to_string()
+        };
+        format!("<div class=sec-h><h3>Kirim Email</h3></div>{}", st)
+    };
     let body = format!("<div class=subnav-h>{sub}</div>{note}\
 <div class=formcard><form method=post action='/admin/campaign/save'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
@@ -650,11 +664,11 @@ pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &s
 <label>Pre-header<input name=pre_header value='{pre}'></label>\
 <label>Isi email (HTML)<textarea name=body rows=16>{bodytxt}</textarea></label>\
 <div class=actions><button class=btn type=submit>Simpan</button> <a class=ghost href='/admin/campaign'>Batal</a></div>\
-</form></div>",
+</form></div>{sendpanel}",
         sub = crate::design::admin_subnav("campaign"), note = note(msg), id = id, csrf = esc(csrf),
         title = esc(g("title")), slug = esc(g("slug")), subject = esc(g("subject")), pre = esc(g("pre_header")),
         so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
-        bodytxt = esc_textarea(g("body")));
+        bodytxt = esc_textarea(g("body")), sendpanel = sendpanel);
     shell_admin("Admin — Edit Campaign", &body, email)
 }
 
