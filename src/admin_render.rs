@@ -850,7 +850,8 @@ pub fn automation_steps_section(
                     de = if g("direct_entry") == "1" { " checked" } else { "" })
             }
             "condition" => {
-                let rules = cfg["rules"].as_array().cloned().unwrap_or_default();
+                let mut rules = cfg["rules"].as_array().cloned().unwrap_or_default();
+                if rules.is_empty() { rules.push(serde_json::json!({"param": "tags", "op": "includes", "value": ""})); }
                 let mut rule_html = String::new();
                 for (j, rule) in rules.iter().enumerate() {
                     let p = rule["param"].as_str().unwrap_or("");

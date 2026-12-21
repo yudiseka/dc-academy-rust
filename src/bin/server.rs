@@ -2019,9 +2019,11 @@ async fn admin_automation_step_add(
     let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
     let kind = f.get("kind").map(|x| x.as_str()).filter(|x| ["wait", "email", "goal", "condition"].contains(x)).unwrap_or("wait");
     let cfg = match kind {
-        "wait" => serde_json::json!({"amount": "1", "unit": "hari"}),
+        "wait" => serde_json::json!({"wait_type": "period", "amount": "1", "unit": "hari"}),
         "email" => serde_json::json!({"campaign_id": "", "subject": "", "preheader": "", "body": ""}),
-        _ => serde_json::json!({"tag": "", "mode": "any"}),
+        "goal" => serde_json::json!({"goal_type": "tag_applied", "benchmark": "required", "direct_entry": "1", "tag": "", "run_when": "any"}),
+        "condition" => serde_json::json!({"match_mode": "any", "rules": [{"param": "tags", "op": "includes", "value": ""}]}),
+        _ => serde_json::json!({}),
     };
     let mut steps = s.db.automation_steps(aid).await;
     steps.push(serde_json::json!({"kind": kind, "cfg": cfg.to_string()}));
