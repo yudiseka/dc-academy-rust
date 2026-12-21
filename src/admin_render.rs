@@ -855,7 +855,8 @@ pub fn automation_edit(
     };
     let tag_opts: String = tags.iter().map(|(tid, name)| {
         let on = if sel.contains(&tid.to_string()) { " checked" } else { "" };
-        format!("<label class=chk><input type=checkbox name=trigger_tags value='{tid}'{on}> {name}</label>", tid = tid, on = on, name = esc(name))
+        format!("<label class=chk data-name='{name_lc}'><input type=checkbox name=trigger_tags value='{tid}'{on}> <span>{name}</span></label>",
+            tid = tid, on = on, name = esc(name), name_lc = esc(&name.to_lowercase()))
     }).collect();
     let run = settings["run_multiple"]
         .as_str()
@@ -876,6 +877,22 @@ pub fn automation_edit(
             on = if cur == v { " selected" } else { "" }
         )
     };
+    let tagpick_js = r#"<script>
+(function(){
+var l=document.getElementById('taglist'),q=document.getElementById('tagsearch'),c=document.getElementById('tagcount'),ch=document.getElementById('tagchips');
+function up(){
+var boxes=[].slice.call(l.querySelectorAll('input[type=checkbox]')),on=[];
+for(var i=0;i<boxes.length;i++){if(boxes[i].checked)on.push(boxes[i])}
+c.textContent=on.length+' tag dipilih';
+var h='';for(var j=0;j<on.length;j++){var b=on[j],n=b.parentNode.getAttribute('data-name');h+='<span class=tagchip>'+n+' <b data-tid='+b.value+'>&times;</b></span>'}
+ch.innerHTML=h;
+var bs=ch.querySelectorAll('b');for(var k=0;k<bs.length;k++){bs[k].onclick=(function(tid){return function(){var b=l.querySelector('input[value="'+tid+'"]');if(b){b.checked=false;up()}}})(bs[k].getAttribute('data-tid'))}
+}
+l.addEventListener('change',up);
+q.addEventListener('input',function(){var v=q.value.toLowerCase().trim(),es=l.children;for(var i=0;i<es.length;i++){es[i].style.display=es[i].getAttribute('data-name').indexOf(v)>=0?'':'none'}});
+up();
+})();
+</script>"#;
     let body = format!("<div class=subnav-h>{sub}</div>{note}\
 <div class=formcard><form method=post action='/admin/automation/save'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
@@ -883,7 +900,13 @@ pub fn automation_edit(
 <label>Status<select name=status>{so}{po}{ao}</select></label>\
 <label>Trigger<select name=trigger>{tr}</select></label></div>\
 <div class=sec-h><h3>Ketika kontak masuk ke tag</h3></div>\
-<div class=seg-items>{tag_opts}</div>\
+<div class=tagpick>\
+<div class=tagpick-top><input class=tagsearch id=tagsearch type=search placeholder='Cari tag…' autocomplete=off><span class=tagcount id=tagcount></span></div>\
+<div class=tagchips id=tagchips></div>\
+<div class=taglist id=taglist>{tag_opts}</div>\
+</div>\
+{tagpick_js}\
+
 <div class=form-grid><label>Jalankan<select name=select_type>{any}{all}</select></label>\
 <label>Jalankan berulang<select name=run_multiple>{rno}{ryes}</select></label>\
 <label>Abaiarkan status kontak<select name=force>{fno}{fyes}</select></label></div>\
@@ -893,7 +916,7 @@ pub fn automation_edit(
         sub = crate::design::admin_subnav("automation"), note = note(msg), id = id, csrf = esc(csrf),
         title = esc(g("title")), so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
         tr = "<option value='fluentcrm_contact_added_to_tags'>Tag Applied — kontak masuk ke tag</option>",
-        tag_opts = tag_opts, any = selopt("any", "Salah satu tag (any)", any), all = selopt("all", "Semua tag (all)", any),
+        tag_opts = tag_opts, tagpick_js = tagpick_js, any = selopt("any", "Salah satu tag (any)", any), all = selopt("all", "Semua tag (all)", any),
         rno = selopt("no", "Sekali", run), ryes = selopt("yes", "Setiap kali", run),
         fno = selopt("no", "Tidak", force), fyes = selopt("yes", "Ya", force),
         desc = esc_textarea(g("description")), steps_section = automation_steps_section(id, steps, tags, campaigns, csrf),

@@ -58,6 +58,16 @@ main{padding:28px 0 60px;min-height:70vh}
 .seg-items .lesson-item{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
 .seg-items .lesson-item b{overflow:visible;white-space:normal;word-break:break-word}
 .seg-items .lesson-item form{flex:none;margin-left:auto}
+.tagpick{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff}
+.tagpick-top{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.tagsearch{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+.tagcount{font-size:12px;font-weight:800;color:var(--muted);white-space:nowrap}
+.tagchips{display:flex;flex-wrap:wrap;gap:6px;min-height:0;margin-bottom:8px}
+.tagchip{background:#e8f1ff;color:#1d5fd6;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:700}
+.tagchip b{cursor:pointer;margin-left:6px;font-size:14px}
+.taglist{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;max-height:220px;overflow:auto;padding-right:4px}
+.taglist .chk{padding:6px 4px;font-size:14px;border-bottom:1px solid var(--line);cursor:pointer}
+@media(max-width:720px){.taglist{grid-template-columns:1fr;max-height:260px}}
 .kpi{font-size:28px;font-weight:800;color:var(--navy);margin-top:6px;line-height:1.1}
 .sec-title{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .sec-title h2{margin:0}.sec-title .link{margin-left:auto;font-size:14px;font-weight:700}
