@@ -1120,7 +1120,20 @@ pub fn automation_steps_section(
             _ => "•",
         };
         let branch = if kind == "condition" {
-            "<div class=flow-branch><span class=yes>Ya → lanjut</span><span class=no>Tidak → selesai</span></div>".to_string()
+            let yes_lbl = if steps.iter().any(|x| x["parent_step_id"].as_i64().unwrap_or(0) == sid && x["branch"].as_str().unwrap_or("") == "yes") { "langkah" } else { "selesai" };
+            let no_lbl = if steps.iter().any(|x| x["parent_step_id"].as_i64().unwrap_or(0) == sid && x["branch"].as_str().unwrap_or("") == "no") { "langkah" } else { "selesai" };
+            format!("<div class=flow-branch><span class=yes>Ya → {yes_lbl}</span><span class=no>Tidak → {no_lbl}</span></div>\
+<div class=flow-branch><form method=post action='/admin/automation/step/add'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
+<input type=hidden name=parent_step_id value='{sid}'><input type=hidden name=branch value=yes>\
+<select name=kind><option value=wait>Tunggu</option><option value=email>Kirim Email</option><option value=goal>Goal</option><option value=condition>Condition</option></select>\
+<button class=btn-sm type=submit>+ Ya</button></form>\
+<form method=post action='/admin/automation/step/add'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
+<input type=hidden name=parent_step_id value='{sid}'><input type=hidden name=branch value=no>\
+<select name=kind><option value=wait>Tunggu</option><option value=email>Kirim Email</option><option value=goal>Goal</option><option value=condition>Condition</option></select>\
+<button class=btn-sm type=submit>+ Tidak</button></form></div>",
+                csrf = esc(csrf), aid = automation_id, sid = sid)
         } else {
             String::new()
         };

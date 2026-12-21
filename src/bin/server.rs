@@ -1574,8 +1574,6 @@ async fn admin_access_save(
     redirect_to(&format!("/admin/access?email={}&msg={}", email, msg))
 }
 
-
-
 // ---- CRM Email: impor kontak dari CSV lokal (whitelist) ----
 fn crm_csv_files() -> Vec<(String, String)> {
     let base = std::path::Path::new("/home/ubuntu/dconsulting/data/audience_csv");
@@ -1584,43 +1582,78 @@ fn crm_csv_files() -> Vec<(String, String)> {
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().and_then(|x| x.to_str()) == Some("csv") {
-                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
-                if name.starts_with('.') { continue; }
+                let name = p
+                    .file_name()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
                 let rel = format!("audience_csv/{}", name);
                 out.push((rel, name));
             }
         }
     }
     out.sort();
-    out.push(("__allowed_email".into(), "dc_allowed_email (tabel lokal, 156 email)".into()));
+    out.push((
+        "__allowed_email".into(),
+        "dc_allowed_email (tabel lokal, 156 email)".into(),
+    ));
     out
 }
 
 fn crm_csv_path(src: &str) -> Option<std::path::PathBuf> {
-    if src == "__allowed_email" { return None; }
+    if src == "__allowed_email" {
+        return None;
+    }
     // whitelist ketat: hanya audience_csv/<nama>.csv, tanpa path traversal
     let name = src.strip_prefix("audience_csv/")?;
-    if name.is_empty() || name.contains('/') || name.contains('\\') || !name.ends_with(".csv") { return None; }
+    if name.is_empty() || name.contains('/') || name.contains('\\') || !name.ends_with(".csv") {
+        return None;
+    }
     let p = std::path::Path::new("/home/ubuntu/dconsulting/data/audience_csv").join(name);
-    if p.is_file() { Some(p) } else { None }
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
 }
 
 /// Baca kontak dari sumber. Kembalikan (baris, valid, skip, contoh_email, rows_untuk_db).
-async fn crm_read_source(s: &AppState, src: &str) -> (usize, usize, usize, Vec<String>, Vec<(String, String, String)>) {
+async fn crm_read_source(
+    s: &AppState,
+    src: &str,
+) -> (
+    usize,
+    usize,
+    usize,
+    Vec<String>,
+    Vec<(String, String, String)>,
+) {
     let mut rows: Vec<(String, String, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut skip = 0usize; let mut total = 0usize;
+    let mut skip = 0usize;
+    let mut total = 0usize;
     let mut add = |email: &str, name: &str, phone: &str, total: &mut usize, skip: &mut usize| {
         *total += 1;
         let e = email.trim().to_lowercase();
-        if e.is_empty() || !e.contains('@') || e.len() > 250 || e.contains(char::is_whitespace) || !seen.insert(e.clone()) {
-            *skip += 1; return;
+        if e.is_empty()
+            || !e.contains('@')
+            || e.len() > 250
+            || e.contains(char::is_whitespace)
+            || !seen.insert(e.clone())
+        {
+            *skip += 1;
+            return;
         }
         rows.push((e, name.trim().to_string(), phone.trim().to_string()));
     };
     if src == "__allowed_email" {
         let emails = s.db.crm_allowed_emails().await;
-        for e in emails { add(&e, "", "", &mut total, &mut skip); }
+        for e in emails {
+            add(&e, "", "", &mut total, &mut skip);
+        }
     } else if let Some(path) = crm_csv_path(src) {
         if let Ok(mut rdr) = csv::Reader::from_path(&path) {
             for rec in rdr.records().flatten() {
@@ -1640,25 +1673,43 @@ async fn admin_crm_import(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let get = |k: &str| q.get(k).cloned().unwrap_or_default().trim().to_string();
     let src = get("src");
     let files = crm_csv_files();
     if src.is_empty() || (src != "__allowed_email" && crm_csv_path(&src).is_none()) {
         let preview: dc_academy_rust::admin_render::CrmImportPreview = (0, 0, 0, vec![]);
         return Html(dc_academy_rust::admin_render::crm_import_page(
-            &files, "", &s.db.crm_groups("list").await, &s.db.crm_groups("tag").await,
-            Some(&preview), 0, 0, Some("pilih file CSV dulu"), &session_email(&s, &headers).await,
-        )).into_response();
+            &files,
+            "",
+            &s.db.crm_groups("list").await,
+            &s.db.crm_groups("tag").await,
+            Some(&preview),
+            0,
+            0,
+            Some("pilih file CSV dulu"),
+            &session_email(&s, &headers).await,
+        ))
+        .into_response();
     }
     let (total, valid, skip, sample, _) = crm_read_source(&s, &src).await;
     let preview = (total, valid, skip, sample);
     let sel_list = get("list_id").parse::<i64>().unwrap_or(0);
     let sel_tag = get("tag_id").parse::<i64>().unwrap_or(0);
     Html(dc_academy_rust::admin_render::crm_import_page(
-        &files, &src, &s.db.crm_groups("list").await, &s.db.crm_groups("tag").await,
-        Some(&preview), sel_list, sel_tag, None, &session_email(&s, &headers).await,
-    )).into_response()
+        &files,
+        &src,
+        &s.db.crm_groups("list").await,
+        &s.db.crm_groups("tag").await,
+        Some(&preview),
+        sel_list,
+        sel_tag,
+        None,
+        &session_email(&s, &headers).await,
+    ))
+    .into_response()
 }
 
 async fn admin_crm_import_run(
@@ -1666,7 +1717,9 @@ async fn admin_crm_import_run(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
     let src = get("src");
     if src != "__allowed_email" && crm_csv_path(&src).is_none() {
@@ -1676,12 +1729,24 @@ async fn admin_crm_import_run(
     let (_, _, _, _, rows) = crm_read_source(&s, &src).await;
     let list_id = get("list_id").parse::<i64>().ok().filter(|x| *x > 0);
     let tag_id = get("tag_id").parse::<i64>().ok().filter(|x| *x > 0);
-    let source_label = if src == "__allowed_email" { "allowed_email".to_string() }
-        else { src.trim_start_matches("audience_csv/").trim_end_matches(".csv").to_lowercase() };
-    match s.db.crm_import(&rows, &source_label, list_id, tag_id, dry).await {
+    let source_label = if src == "__allowed_email" {
+        "allowed_email".to_string()
+    } else {
+        src.trim_start_matches("audience_csv/")
+            .trim_end_matches(".csv")
+            .to_lowercase()
+    };
+    match s
+        .db
+        .crm_import(&rows, &source_label, list_id, tag_id, dry)
+        .await
+    {
         Ok((n, baru, upd, _)) => {
-            let m = if dry { format!("dry run: {} valid ({} baru, {} update)", n, baru, upd) }
-                    else { format!("impor {} kontak ({} baru, {} update)", n, baru, upd) };
+            let m = if dry {
+                format!("dry run: {} valid ({} baru, {} update)", n, baru, upd)
+            } else {
+                format!("impor {} kontak ({} baru, {} update)", n, baru, upd)
+            };
             redirect_to(&format!("/admin/crm/import?msg={}", urlencode(&m)))
         }
         Err(e) => redirect_to(&format!("/admin/crm/import?msg={}", urlencode(&e))),
@@ -1694,7 +1759,9 @@ async fn admin_crm(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let filter = q.get("filter").cloned().unwrap_or_default();
     let (list_id, tag_id) = if let Some(v) = filter.strip_prefix("l:") {
         (v.parse::<i64>().ok(), None)
@@ -1703,7 +1770,11 @@ async fn admin_crm(
     } else {
         (None, None)
     };
-    let page = q.get("page").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    let page = q
+        .get("page")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(1)
+        .max(1);
     let per_page = 50i64;
     let (total, contacts) = s.db.crm_contacts(list_id, tag_id, page, per_page).await;
     let labels = s.db.crm_labels().await;
@@ -1711,10 +1782,22 @@ async fn admin_crm(
     let tags = s.db.crm_groups("tag").await;
     let msg = q.get("msg").map(|x| x.as_str());
     Html(dc_academy_rust::admin_render::crm_page(
-        &contacts, &labels, &lists, &tags,
-        if filter.is_empty() { None } else { Some(&filter) }, msg,
-        &session_email(&s, &headers).await, total, page, per_page,
-    )).into_response()
+        &contacts,
+        &labels,
+        &lists,
+        &tags,
+        if filter.is_empty() {
+            None
+        } else {
+            Some(&filter)
+        },
+        msg,
+        &session_email(&s, &headers).await,
+        total,
+        page,
+        per_page,
+    ))
+    .into_response()
 }
 
 async fn admin_crm_contact(
@@ -1722,7 +1805,9 @@ async fn admin_crm_contact(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
     let email = get("email").to_lowercase();
     if !email.contains('@') || email.len() > 250 {
@@ -1737,19 +1822,33 @@ async fn admin_crm_contact(
         let labels = s.db.crm_labels().await;
         if let Some((ls, ts)) = labels.get(&orig) {
             for name in ls {
-                if let Some((id, _, _)) = s.db.crm_groups("list").await.iter().find(|(_, n, _)| n == name) {
+                if let Some((id, _, _)) =
+                    s.db.crm_groups("list")
+                        .await
+                        .iter()
+                        .find(|(_, n, _)| n == name)
+                {
                     let _ = s.db.crm_link(&email, "list", *id, true).await;
                 }
             }
             for name in ts {
-                if let Some((id, _, _)) = s.db.crm_groups("tag").await.iter().find(|(_, n, _)| n == name) {
+                if let Some((id, _, _)) =
+                    s.db.crm_groups("tag")
+                        .await
+                        .iter()
+                        .find(|(_, n, _)| n == name)
+                {
                     let _ = s.db.crm_link(&email, "tag", *id, true).await;
                 }
             }
         }
         let _ = s.db.crm_contact_del(&orig.to_lowercase()).await;
     }
-    match s.db.crm_contact_put(&email, &get("name"), &get("phone"), &get("source")).await {
+    match s
+        .db
+        .crm_contact_put(&email, &get("name"), &get("phone"), &get("source"))
+        .await
+    {
         Ok(_) => redirect_to("/admin/crm?msg=kontak%20disimpan"),
         Err(e) => redirect_to(&format!("/admin/crm?msg={}", urlencode(&e))),
     }
@@ -1760,17 +1859,26 @@ async fn admin_crm_contact_edit(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = q.get("email").cloned().unwrap_or_default().to_lowercase();
-    let contact = s.db.crm_contact_get(&email).await
-        .unwrap_or_else(|| serde_json::json!({ "email": email }));
+    let contact =
+        s.db.crm_contact_get(&email)
+            .await
+            .unwrap_or_else(|| serde_json::json!({ "email": email }));
     let (cur_lists, cur_tags) = s.db.crm_labels_for(&email).await;
     let lists = s.db.crm_groups("list").await;
     let tags = s.db.crm_groups("tag").await;
     Html(dc_academy_rust::admin_render::crm_contact_edit(
-        &contact, &session_email(&s, &headers).await,
-        &lists, &tags, &cur_lists, &cur_tags,
-    )).into_response()
+        &contact,
+        &session_email(&s, &headers).await,
+        &lists,
+        &tags,
+        &cur_lists,
+        &cur_tags,
+    ))
+    .into_response()
 }
 
 async fn admin_crm_contact_delete(
@@ -1778,7 +1886,9 @@ async fn admin_crm_contact_delete(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
     match s.db.crm_contact_del(&email).await {
         Ok(_) => redirect_to("/admin/crm?msg=kontak%20dihapus"),
@@ -1791,9 +1901,16 @@ async fn admin_crm_group_add(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let kind = f.get("kind").cloned().unwrap_or_default();
-    let name = f.get("name").cloned().unwrap_or_default().trim().to_string();
+    let name = f
+        .get("name")
+        .cloned()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if name.is_empty() || (kind != "list" && kind != "tag") {
         return redirect_to("/admin/crm?msg=nama%20kosong");
     }
@@ -1808,7 +1925,9 @@ async fn admin_crm_group_delete(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let kind = f.get("kind").cloned().unwrap_or_default();
     let id = f.get("id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
     match s.db.crm_group_del(&kind, id).await {
@@ -1822,7 +1941,9 @@ async fn admin_crm_link(
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
+    if !require_admin(&s, &headers).await {
+        return admin_deny();
+    }
     let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
     let kind = f.get("kind").cloned().unwrap_or_default();
     let id = f.get("id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
@@ -1892,525 +2013,955 @@ async fn main() {
         auth: Arc::new(AuthState::new(&root, db)),
     };
 
-async fn smtp_config(s: &AppState) -> Option<dc_academy_rust::mailer::SmtpConfig> {
-    if let Some(v) = s.db.smtp_get().await {
-        if let Some(c) = dc_academy_rust::mailer::SmtpConfig::from_db(&v) { return Some(c); }
-    }
-    dc_academy_rust::mailer::SmtpConfig::from_env()
-}
-
-fn chrono_date_today() -> String {
-    // UTC YYYY-MM-DD dari SystemTime, tanpa dependency chrono.
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-    let days = secs / 86400;
-    let (y, m, d) = civil_from_days(days);
-    format!("{:04}-{:02}-{:02}", y, m, d)
-}
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (y + if m <= 2 { 1 } else { 0 }, m, d)
-}
-
-// ---- Campaign & Automation admin handlers ----
-async fn admin_campaign(
-    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let msg = q.get("msg").map(|x| x.as_str());
-    let rows = s.db.crm_campaigns().await;
-    Html(dc_academy_rust::admin_render::campaign_page(&rows, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
-}
-
-async fn admin_campaign_edit(
-    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
-    let row = if id > 0 { s.db.crm_campaign_get(id).await } else { None };
-    let msg = q.get("msg").map(|x| x.as_str());
-    let ready = smtp_config(&s).await.is_some();
-    let quota = s.db.campaign_send_count(&chrono_date_today()).await;
-    let log = if id > 0 { s.db.campaign_send_log(id, 20).await } else { vec![] };
-    Html(dc_academy_rust::admin_render::campaign_edit(row.as_ref(), msg, &session_email(&s, &headers).await, &csrf_of(&headers), ready, quota, &log)).into_response()
-}
-
-async fn admin_campaign_save(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
-    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
-    let id = get("id").parse::<i64>().unwrap_or(0);
-    let title = get("title");
-    if title.is_empty() { return redirect_to("/admin/campaign/edit?id=0&msg=judul%20kosong"); }
-    let r = s.db.crm_campaign_put(id, &title, &get("slug"), &get("status"), &get("subject"), &get("pre_header"), f.get("body").map(|x| x.as_str()).unwrap_or("")).await;
-    match r {
-        Ok(_) => redirect_to("/admin/campaign?msg=campaign%20disimpan"),
-        Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
-    }
-}
-
-async fn admin_campaign_delete(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
-    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
-    match s.db.crm_campaign_del(get("id").parse::<i64>().unwrap_or(0)).await {
-        Ok(_) => redirect_to("/admin/campaign?msg=campaign%20dihapus"),
-        Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
-    }
-}
-
-async fn admin_automation(
-    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let msg = q.get("msg").map(|x| x.as_str());
-    let rows = s.db.crm_automations().await;
-    Html(dc_academy_rust::admin_render::automation_page(&rows, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
-}
-
-async fn admin_automation_edit(
-    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
-    let row = if id > 0 { s.db.crm_automation_get(id).await } else { None };
-    let tags: Vec<(i64, String)> = s.db.crm_groups("tag").await.iter().map(|(i, n, _)| (*i, n.clone())).collect();
-    let tag_map: Vec<(i64, i64)> = {
-        let mut m = vec![];
-        if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
-            if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
-                if let Some(ts) = gj["tags"].as_array() {
-                    for t in ts {
-                        let sid = t["id"].as_i64().unwrap_or(0);
-                        let nm = t["name"].as_str().unwrap_or("");
-                        if let Some((lid, _)) = tags.iter().find(|(_, n)| n == nm) { m.push((sid, *lid)); }
-                    }
-                }
+    async fn smtp_config(s: &AppState) -> Option<dc_academy_rust::mailer::SmtpConfig> {
+        if let Some(v) = s.db.smtp_get().await {
+            if let Some(c) = dc_academy_rust::mailer::SmtpConfig::from_db(&v) {
+                return Some(c);
             }
         }
-        m
-    };
-    let steps = s.db.automation_steps(id).await;
-    let campaigns: Vec<(i64, String)> = s.db.crm_campaigns().await.iter().map(|c| (
-        c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or("").to_string())).collect();
-    let enrollments = s.db.enrollments(id).await;
-    let runs = s.db.automation_runs(id, 50).await;
-    let msg = q.get("msg").map(|x| x.as_str());
-    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, &steps, &campaigns, &enrollments, &runs, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
-}
+        dc_academy_rust::mailer::SmtpConfig::from_env()
+    }
 
-/// Jalankan satu tick automation: proses semua enrollment yang sudah due.
-/// Konsep FluentCRM: wait → send email → goal → condition (Ya lanjut / Tidak berhenti).
-async fn automation_run_tick(s: &AppState) -> (i64, i64, String) {
-    let due = s.db.enroll_due(50).await;
-    let mut ok = 0i64; let mut err = 0i64; let mut lines = Vec::new();
-    for en in due {
-        let eid = en["id"].as_i64().unwrap_or(0);
-        let aid = en["automation_id"].as_i64().unwrap_or(0);
-        let email = en["email"].as_str().unwrap_or("").to_string();
-        let idx = en["step_idx"].as_i64().unwrap_or(0) as usize;
-        let mut steps = s.db.automation_steps(aid).await;
-        steps.sort_by_key(|x| x["urut"].as_i64().unwrap_or(0));
-        if steps.is_empty() {
-            let _ = s.db.enroll_update(eid, 0, "NOW()", "completed").await;
-            lines.push(format!("{}: tidak ada langkah", email));
-            continue;
+    fn chrono_date_today() -> String {
+        // UTC YYYY-MM-DD dari SystemTime, tanpa dependency chrono.
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let days = secs / 86400;
+        let (y, m, d) = civil_from_days(days);
+        format!("{:04}-{:02}-{:02}", y, m, d)
+    }
+    fn civil_from_days(z: i64) -> (i64, i64, i64) {
+        let z = z + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = z - era * 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        (y + if m <= 2 { 1 } else { 0 }, m, d)
+    }
+
+    // ---- Campaign & Automation admin handlers ----
+    async fn admin_campaign(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
         }
-        if idx >= steps.len() {
-            let _ = s.db.enroll_update(eid, idx as i64, "NOW()", "completed").await;
-            lines.push(format!("{}: selesai", email));
-            continue;
+        let msg = q.get("msg").map(|x| x.as_str());
+        let rows = s.db.crm_campaigns().await;
+        Html(dc_academy_rust::admin_render::campaign_page(
+            &rows,
+            msg,
+            &session_email(&s, &headers).await,
+            &csrf_of(&headers),
+        ))
+        .into_response()
+    }
+
+    async fn admin_campaign_edit(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
         }
-        let st = &steps[idx];
-        let kind = st["kind"].as_str().unwrap_or("wait").to_string();
-        let cfg: serde_json::Value = st["cfg"].as_str().and_then(|x| serde_json::from_str(x).ok()).unwrap_or_default();
-        let g = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
-        let mut next_idx = idx as i64 + 1;
-        let mut next_sql = "NOW()".to_string();
-        let mut status = "active";
-        let (result, detail) = match kind.as_str() {
-            "wait" => {
-                let wt = g("wait_type");
-                if wt == "date" {
-                    let d = g("date"); let t = if g("time").is_empty() { "00:00:00".into() } else { format!("{}:00", g("time")) };
-                    next_sql = format!("'{} {}'", d, t);
-                } else if wt == "weekday" {
-                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 DAY)".into();
-                } else if wt == "custom_field" {
-                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
-                } else {
-                    let n = g("amount").parse::<i64>().unwrap_or(1).max(1);
-                    let u = match g("unit").as_str() { "menit" => "MINUTE", "jam" => "HOUR", "bulan" => "MONTH", _ => "DAY" };
-                    next_sql = format!("DATE_ADD(NOW(), INTERVAL {} {})", n, u);
-                }
-                ("wait", format!("tunggu → {}", next_sql))
-            }
-            "email" => {
-                match smtp_config(s).await {
-                    None => { status = "failed"; ("fail", "SMTP belum terkonfigurasi".into()) }
-                    Some(cfg_smtp) => {
-                        let subject = if g("campaign_id").is_empty() { g("subject") } else {
-                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
-                            s.db.crm_campaign_get(cid).await.map(|c| c["subject"].as_str().unwrap_or("").to_string()).unwrap_or_default()
-                        };
-                        let body = if g("campaign_id").is_empty() { g("body") } else {
-                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
-                            s.db.crm_campaign_get(cid).await.map(|c| c["body"].as_str().unwrap_or("").to_string()).unwrap_or_default()
-                        };
-                        match dc_academy_rust::mailer::send(&cfg_smtp, &email, &subject, &body).await {
-                            Ok(_) => { ok += 1; ("sent", subject) }
-                            Err(e) => { err += 1; status = "failed"; ("fail", e) }
+        let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+        let row = if id > 0 {
+            s.db.crm_campaign_get(id).await
+        } else {
+            None
+        };
+        let msg = q.get("msg").map(|x| x.as_str());
+        let ready = smtp_config(&s).await.is_some();
+        let quota = s.db.campaign_send_count(&chrono_date_today()).await;
+        let log = if id > 0 {
+            s.db.campaign_send_log(id, 20).await
+        } else {
+            vec![]
+        };
+        Html(dc_academy_rust::admin_render::campaign_edit(
+            row.as_ref(),
+            msg,
+            &session_email(&s, &headers).await,
+            &csrf_of(&headers),
+            ready,
+            quota,
+            &log,
+        ))
+        .into_response()
+    }
+
+    async fn admin_campaign_save(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+        if !s.auth.csrf_ok(&headers, &get("csrf")).await {
+            return admin_deny();
+        }
+        let id = get("id").parse::<i64>().unwrap_or(0);
+        let title = get("title");
+        if title.is_empty() {
+            return redirect_to("/admin/campaign/edit?id=0&msg=judul%20kosong");
+        }
+        let r =
+            s.db.crm_campaign_put(
+                id,
+                &title,
+                &get("slug"),
+                &get("status"),
+                &get("subject"),
+                &get("pre_header"),
+                f.get("body").map(|x| x.as_str()).unwrap_or(""),
+            )
+            .await;
+        match r {
+            Ok(_) => redirect_to("/admin/campaign?msg=campaign%20disimpan"),
+            Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
+        }
+    }
+
+    async fn admin_campaign_delete(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+        if !s.auth.csrf_ok(&headers, &get("csrf")).await {
+            return admin_deny();
+        }
+        match s
+            .db
+            .crm_campaign_del(get("id").parse::<i64>().unwrap_or(0))
+            .await
+        {
+            Ok(_) => redirect_to("/admin/campaign?msg=campaign%20dihapus"),
+            Err(e) => redirect_to(&format!("/admin/campaign?msg={}", urlencode(&e))),
+        }
+    }
+
+    async fn admin_automation(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let msg = q.get("msg").map(|x| x.as_str());
+        let rows = s.db.crm_automations().await;
+        Html(dc_academy_rust::admin_render::automation_page(
+            &rows,
+            msg,
+            &session_email(&s, &headers).await,
+            &csrf_of(&headers),
+        ))
+        .into_response()
+    }
+
+    async fn admin_automation_edit(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+        let row = if id > 0 {
+            s.db.crm_automation_get(id).await
+        } else {
+            None
+        };
+        let tags: Vec<(i64, String)> =
+            s.db.crm_groups("tag")
+                .await
+                .iter()
+                .map(|(i, n, _)| (*i, n.clone()))
+                .collect();
+        let tag_map: Vec<(i64, i64)> = {
+            let mut m = vec![];
+            if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
+                if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    if let Some(ts) = gj["tags"].as_array() {
+                        for t in ts {
+                            let sid = t["id"].as_i64().unwrap_or(0);
+                            let nm = t["name"].as_str().unwrap_or("");
+                            if let Some((lid, _)) = tags.iter().find(|(_, n)| n == nm) {
+                                m.push((sid, *lid));
+                            }
                         }
                     }
                 }
             }
+            m
+        };
+        let steps = s.db.automation_steps(id).await;
+        let campaigns: Vec<(i64, String)> =
+            s.db.crm_campaigns()
+                .await
+                .iter()
+                .map(|c| {
+                    (
+                        c["id"].as_i64().unwrap_or(0),
+                        c["title"].as_str().unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+        let enrollments = s.db.enrollments(id).await;
+        let runs = s.db.automation_runs(id, 50).await;
+        let msg = q.get("msg").map(|x| x.as_str());
+        Html(dc_academy_rust::admin_render::automation_edit(
+            row.as_ref(),
+            &tags,
+            &tag_map,
+            &steps,
+            &campaigns,
+            &enrollments,
+            &runs,
+            msg,
+            &session_email(&s, &headers).await,
+            &csrf_of(&headers),
+        ))
+        .into_response()
+    }
+
+    /// Jalankan satu tick automation: proses semua enrollment yang sudah due.
+    /// Konsep FluentCRM: wait → send email → goal → condition (Ya lanjut / Tidak berhenti).
+    async fn automation_run_tick(s: &AppState) -> (i64, i64, String) {
+        let due = s.db.enroll_due(50).await;
+        let mut ok = 0i64;
+        let mut err = 0i64;
+        let mut lines = Vec::new();
+        for en in due {
+            let eid = en["id"].as_i64().unwrap_or(0);
+            let aid = en["automation_id"].as_i64().unwrap_or(0);
+            let email = en["email"].as_str().unwrap_or("").to_string();
+            let idx = en["step_idx"].as_i64().unwrap_or(0) as usize;
+            let mut steps = s.db.automation_steps(aid).await;
+            steps.sort_by_key(|x| x["urut"].as_i64().unwrap_or(0));
+            if steps.is_empty() {
+                let _ = s.db.enroll_update(eid, 0, "NOW()", "completed").await;
+                lines.push(format!("{}: tidak ada langkah", email));
+                continue;
+            }
+            if idx >= steps.len() {
+                let _ =
+                    s.db.enroll_update(eid, idx as i64, "NOW()", "completed")
+                        .await;
+                lines.push(format!("{}: selesai", email));
+                continue;
+            }
+            let st = &steps[idx];
+            let kind = st["kind"].as_str().unwrap_or("wait").to_string();
+            let cfg: serde_json::Value = st["cfg"]
+                .as_str()
+                .and_then(|x| serde_json::from_str(x).ok())
+                .unwrap_or_default();
+            let g = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
+            let mut next_idx = idx as i64 + 1;
+            let mut next_sql = "NOW()".to_string();
+            let mut status = "active";
+            let (result, detail) = match kind.as_str() {
+                "wait" => {
+                    let wt = g("wait_type");
+                    if wt == "date" {
+                        let d = g("date");
+                        let t = if g("time").is_empty() {
+                            "00:00:00".into()
+                        } else {
+                            format!("{}:00", g("time"))
+                        };
+                        next_sql = format!("'{} {}'", d, t);
+                    } else if wt == "weekday" {
+                        next_sql = "DATE_ADD(NOW(), INTERVAL 1 DAY)".into();
+                    } else if wt == "custom_field" {
+                        next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
+                    } else {
+                        let n = g("amount").parse::<i64>().unwrap_or(1).max(1);
+                        let u = match g("unit").as_str() {
+                            "menit" => "MINUTE",
+                            "jam" => "HOUR",
+                            "bulan" => "MONTH",
+                            _ => "DAY",
+                        };
+                        next_sql = format!("DATE_ADD(NOW(), INTERVAL {} {})", n, u);
+                    }
+                    ("wait", format!("tunggu → {}", next_sql))
+                }
+                "email" => match smtp_config(s).await {
+                    None => {
+                        status = "failed";
+                        ("fail", "SMTP belum terkonfigurasi".into())
+                    }
+                    Some(cfg_smtp) => {
+                        let subject = if g("campaign_id").is_empty() {
+                            g("subject")
+                        } else {
+                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
+                            s.db.crm_campaign_get(cid)
+                                .await
+                                .map(|c| c["subject"].as_str().unwrap_or("").to_string())
+                                .unwrap_or_default()
+                        };
+                        let body = if g("campaign_id").is_empty() {
+                            g("body")
+                        } else {
+                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
+                            s.db.crm_campaign_get(cid)
+                                .await
+                                .map(|c| c["body"].as_str().unwrap_or("").to_string())
+                                .unwrap_or_default()
+                        };
+                        match dc_academy_rust::mailer::send(&cfg_smtp, &email, &subject, &body)
+                            .await
+                        {
+                            Ok(_) => {
+                                ok += 1;
+                                ("sent", subject)
+                            }
+                            Err(e) => {
+                                err += 1;
+                                status = "failed";
+                                ("fail", e)
+                            }
+                        }
+                    }
+                },
+                "goal" => {
+                    let gt = g("goal_type");
+                    let reached = match gt.as_str() {
+                        "tag_applied" => {
+                            let tid = g("tag").parse::<i64>().unwrap_or(0);
+                            tid == 0 || s.db.contact_has_tag(&email, tid).await
+                        }
+                        "tag_removed" => {
+                            let tid = g("tag").parse::<i64>().unwrap_or(0);
+                            tid == 0 || !s.db.contact_has_tag(&email, tid).await
+                        }
+                        _ => true, // tipe order/click/sequence butuh event dari webhook; default lanjut
+                    };
+                    if reached {
+                        ("goal_reached", gt)
+                    } else if g("benchmark") == "required" {
+                        next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
+                        ("goal_pending", format!("{} — cek lagi 1 jam", gt))
+                    } else {
+                        ("goal_skipped", format!("{} (optional)", gt))
+                    }
+                }
+                "condition" => {
+                    let rules = cfg["rules"].as_array().cloned().unwrap_or_default();
+                    let all = g("match_mode") != "any";
+                    let mut matched = if all { !rules.is_empty() } else { false };
+                    let mut hit_count = 0;
+                    for r in &rules {
+                        let p = r["param"].as_str().unwrap_or("");
+                        let op = r["op"].as_str().unwrap_or("equals");
+                        let want = r["value"].as_str().unwrap_or("");
+                        let tag_hit = if p == "tags" {
+                            let tid = want.parse::<i64>().unwrap_or(0);
+                            Some(tid > 0 && s.db.contact_has_tag(&email, tid).await)
+                        } else { None };
+                        let have = if p == "tags" {
+                            if tag_hit == Some(true) { want.to_string() } else { String::new() }
+                        } else {
+                            s.db.contact_field(&email, p).await
+                        };
+                        let hit = match op {
+                            "equals" => have == want,
+                            "not_equals" => have != want,
+                            "includes" => !want.is_empty() && have.contains(want),
+                            "not_includes" => !want.is_empty() && !have.contains(want),
+                            "empty" => have.is_empty(),
+                            "not_empty" => !have.is_empty(),
+                            "greater_than" => {
+                                have.parse::<f64>().unwrap_or(0.0)
+                                    > want.parse::<f64>().unwrap_or(0.0)
+                            }
+                            "less_than" => {
+                                have.parse::<f64>().unwrap_or(0.0)
+                                    < want.parse::<f64>().unwrap_or(0.0)
+                            }
+                            _ => false,
+                        };
+                        if hit { hit_count += 1; }
+                        if all {
+                            matched = matched && hit;
+                        } else {
+                            matched = matched || hit;
+                        }
+                    }
+                    let branch = if matched { "yes" } else { "no" };
+                    let parent = st["id"].as_i64().unwrap_or(0);
+                    let child = steps.iter().position(|x| {
+                        x["parent_step_id"].as_i64().unwrap_or(0) == parent
+                            && x["branch"].as_str().unwrap_or("") == branch
+                    });
+                    if let Some(ci) = child {
+                        next_idx = ci as i64;
+                        (if matched { "condition_yes" } else { "condition_no" },
+                         format!("{} rule cocok → cabang {}", hit_count, branch))
+                    } else {
+                        status = "completed";
+                        (if matched { "condition_yes" } else { "condition_no" },
+                         format!("cabang {} tanpa langkah → selesai", branch))
+                    }
+                }
+                _ => ("skip", kind.clone()),
+            };
+            let _ = s.db.enroll_update(eid, next_idx, &next_sql, status).await;
+            s.db.run_log(aid, &email, idx as i64, &kind, &result, &detail)
+                .await;
+            lines.push(format!("{}: {} {}", email, kind, result));
+        }
+        if lines.is_empty() {
+            lines.push("tidak ada yang due".into());
+        }
+        (ok, err, lines.join(" | "))
+    }
+
+    async fn admin_automation_run(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
+        if csrf != csrf_of(&headers) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let aid = f
+            .get("automation_id")
+            .and_then(|x| x.parse::<i64>().ok())
+            .unwrap_or(0);
+        let (ok, err, detail) = automation_run_tick(&s).await;
+        redirect_to(&format!(
+            "/admin/automation/edit?id={aid}&msg=run%20ok%20{ok}%20fail%20{err}%20{}",
+            urlencode(&detail)
+        ))
+    }
+
+    async fn admin_automation_enroll(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
+        if csrf != csrf_of(&headers) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let aid = f
+            .get("automation_id")
+            .and_then(|x| x.parse::<i64>().ok())
+            .unwrap_or(0);
+        let emails: Vec<String> = f
+            .get("emails")
+            .map(|x| {
+                x.lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| l.contains('@'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut n = 0;
+        for e in &emails {
+            if s.db.enroll_add(aid, e).await.is_ok() {
+                n += 1;
+            }
+        }
+        redirect_to(&format!("/admin/automation/edit?id={aid}&msg=enroll%20{n}"))
+    }
+
+    async fn admin_automation_step_add(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let csrf = csrf_of(&headers);
+        if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let aid = f
+            .get("automation_id")
+            .and_then(|x| x.parse::<i64>().ok())
+            .unwrap_or(0);
+        let kind = f
+            .get("kind")
+            .map(|x| x.as_str())
+            .filter(|x| ["wait", "email", "goal", "condition"].contains(x))
+            .unwrap_or("wait");
+        let cfg = match kind {
+            "wait" => serde_json::json!({"wait_type": "period", "amount": "1", "unit": "hari"}),
+            "email" => {
+                serde_json::json!({"campaign_id": "", "subject": "", "preheader": "", "body": ""})
+            }
             "goal" => {
-                let gt = g("goal_type");
-                let reached = match gt.as_str() {
-                    "tag_applied" => {
-                        let tid = g("tag").parse::<i64>().unwrap_or(0);
-                        tid == 0 || s.db.contact_has_tag(&email, tid).await
-                    }
-                    "tag_removed" => {
-                        let tid = g("tag").parse::<i64>().unwrap_or(0);
-                        tid == 0 || !s.db.contact_has_tag(&email, tid).await
-                    }
-                    _ => true, // tipe order/click/sequence butuh event dari webhook; default lanjut
-                };
-                if reached { ("goal_reached", gt) }
-                else if g("benchmark") == "required" {
-                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
-                    ("goal_pending", format!("{} — cek lagi 1 jam", gt))
-                } else { ("goal_skipped", format!("{} (optional)", gt)) }
+                serde_json::json!({"goal_type": "tag_applied", "benchmark": "required", "direct_entry": "1", "tag": "", "run_when": "any"})
             }
             "condition" => {
-                let rules = cfg["rules"].as_array().cloned().unwrap_or_default();
-                let all = g("match_mode") != "any";
-                let mut matched = if all { !rules.is_empty() } else { false };
-                for r in &rules {
-                    let p = r["param"].as_str().unwrap_or("");
-                    let op = r["op"].as_str().unwrap_or("equals");
-                    let want = r["value"].as_str().unwrap_or("");
-                    let have = if p == "tags" {
-                        let tid = want.parse::<i64>().unwrap_or(0);
-                        if tid > 0 && s.db.contact_has_tag(&email, tid).await { "1".into() } else { String::new() }
-                    } else { s.db.contact_field(&email, p).await };
-                    let hit = match op {
-                        "equals" => have == want,
-                        "not_equals" => have != want,
-                        "includes" => !want.is_empty() && have.contains(want),
-                        "not_includes" => !want.is_empty() && !have.contains(want),
-                        "empty" => have.is_empty(),
-                        "not_empty" => !have.is_empty(),
-                        "greater_than" => have.parse::<f64>().unwrap_or(0.0) > want.parse::<f64>().unwrap_or(0.0),
-                        "less_than" => have.parse::<f64>().unwrap_or(0.0) < want.parse::<f64>().unwrap_or(0.0),
-                        _ => false,
-                    };
-                    if all { matched = matched && hit; } else { matched = matched || hit; }
-                }
-                if matched { ("condition_yes", format!("{} rule cocok", rules.len())) }
-                else { status = "completed"; next_idx = idx as i64 + 1; ("condition_no", "berhenti di cabang Tidak".to_string()) }
+                serde_json::json!({"match_mode": "any", "rules": [{"param": "tags", "op": "includes", "value": ""}]})
             }
-            _ => ("skip", kind.clone()),
+            _ => serde_json::json!({}),
         };
-        let _ = s.db.enroll_update(eid, next_idx, &next_sql, status).await;
-        s.db.run_log(aid, &email, idx as i64, &kind, &result, &detail).await;
-        lines.push(format!("{}: {} {}", email, kind, result));
-    }
-    if lines.is_empty() { lines.push("tidak ada yang due".into()); }
-    (ok, err, lines.join(" | "))
-}
-
-async fn admin_automation_run(
-  State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
-    if csrf != csrf_of(&headers) { return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response(); }
-    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-    let (ok, err, detail) = automation_run_tick(&s).await;
-    redirect_to(&format!("/admin/automation/edit?id={aid}&msg=run%20ok%20{ok}%20fail%20{err}%20{}", urlencode(&detail)))
-}
-
-async fn admin_automation_enroll(
-  State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
-    if csrf != csrf_of(&headers) { return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response(); }
-    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-    let emails: Vec<String> = f.get("emails").map(|x| x.lines().map(|l| l.trim().to_string()).filter(|l| l.contains('@')).collect()).unwrap_or_default();
-    let mut n = 0;
-    for e in &emails { if s.db.enroll_add(aid, e).await.is_ok() { n += 1; } }
-    redirect_to(&format!("/admin/automation/edit?id={aid}&msg=enroll%20{n}"))
-}
-
-async fn admin_automation_step_add(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let csrf = csrf_of(&headers);
-    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
-        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
-    }
-    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-    let kind = f.get("kind").map(|x| x.as_str()).filter(|x| ["wait", "email", "goal", "condition"].contains(x)).unwrap_or("wait");
-    let cfg = match kind {
-        "wait" => serde_json::json!({"wait_type": "period", "amount": "1", "unit": "hari"}),
-        "email" => serde_json::json!({"campaign_id": "", "subject": "", "preheader": "", "body": ""}),
-        "goal" => serde_json::json!({"goal_type": "tag_applied", "benchmark": "required", "direct_entry": "1", "tag": "", "run_when": "any"}),
-        "condition" => serde_json::json!({"match_mode": "any", "rules": [{"param": "tags", "op": "includes", "value": ""}]}),
-        _ => serde_json::json!({}),
-    };
-    let mut steps = s.db.automation_steps(aid).await;
-    steps.push(serde_json::json!({"kind": kind, "cfg": cfg.to_string()}));
-    match s.db.automation_steps_replace(aid, &steps).await {
-        Ok(_) => redirect_to(&format!("/admin/automation/edit?id={aid}")),
-        Err(e) => redirect_to(&format!("/admin/automation/edit?id={aid}&msg={}", urlencode(&e))),
-    }
-}
-async fn admin_automation_step_edit(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let csrf = csrf_of(&headers);
-    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
-        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
-    }
-    let get = |k: &str| f.get(k).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
-    let sid = get("sid").parse::<i64>().unwrap_or(0);
-    let act = get("act");
-    // cari automation_id dari langkah
-    let mut aid = 0i64;
-    let mut steps: Vec<serde_json::Value> = vec![];
-    for row in s.db.crm_automations().await {
-        let st = s.db.automation_steps(row["id"].as_i64().unwrap_or(0)).await;
-        if st.iter().any(|x| x["id"].as_i64() == Some(sid)) {
-            aid = row["id"].as_i64().unwrap_or(0); steps = st; break;
+        let parent_step_id = f.get("parent_step_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+        let branch = f.get("branch").map(|x| x.as_str()).filter(|x| ["yes", "no"].contains(x)).unwrap_or("");
+        let mut steps = s.db.automation_steps(aid).await;
+        steps.push(serde_json::json!({"kind": kind, "cfg": cfg.to_string(), "parent_step_id": parent_step_id, "branch": branch}));
+        match s.db.automation_steps_replace(aid, &steps).await {
+            Ok(_) => redirect_to(&format!("/admin/automation/edit?id={aid}")),
+            Err(e) => redirect_to(&format!(
+                "/admin/automation/edit?id={aid}&msg={}",
+                urlencode(&e)
+            )),
         }
     }
-    if let Some(pos) = steps.iter().position(|x| x["id"].as_i64() == Some(sid)) {
-        if act == "del" { steps.remove(pos); }
-        else {
-            let kind = steps[pos]["kind"].as_str().unwrap_or("wait").to_string();
-            let cfg = match kind.as_str() {
-                "wait" => serde_json::json!({"wait_type": get("f_wait_type"), "amount": get("f_amount"), "unit": get("f_unit"), "date": get("f_date"), "time": get("f_time"), "weekday": get("f_weekday"), "custom_field": get("f_custom_field")}),
-                "email" => serde_json::json!({"campaign_id": get("f_campaign_id"), "subject": get("f_subject"), "preheader": get("f_preheader"), "body": get("f_body")}),
-                "goal" => serde_json::json!({"goal_type": get("f_goal_type"), "benchmark": get("f_benchmark"), "direct_entry": get("f_direct_entry"), "tag": get("f_tag"), "run_when": get("f_run_when"), "list_ids": get("f_list_ids"), "link": get("f_link"), "redirect": get("f_redirect"), "sequence_ids": get("f_sequence_ids"), "products": get("f_products"), "purchase": get("f_purchase")}),
-                "condition" => {
-                    let n = get("f_rule_count").parse::<usize>().unwrap_or(1).min(10).max(1);
-                    let mut rules = Vec::new();
-                    for j in 0..n {
-                        let p = get(&format!("f_param_{j}")); let o = get(&format!("f_op_{j}")); let v = get(&format!("f_value_{j}"));
-                        if !p.is_empty() { rules.push(serde_json::json!({"param": p, "op": o, "value": v})); }
+    async fn admin_automation_step_edit(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let csrf = csrf_of(&headers);
+        if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let get = |k: &str| {
+            f.get(k)
+                .map(|x| x.as_str().trim().to_string())
+                .unwrap_or_default()
+        };
+        let sid = get("sid").parse::<i64>().unwrap_or(0);
+        let act = get("act");
+        // cari automation_id dari langkah
+        let mut aid = 0i64;
+        let mut steps: Vec<serde_json::Value> = vec![];
+        for row in s.db.crm_automations().await {
+            let st = s.db.automation_steps(row["id"].as_i64().unwrap_or(0)).await;
+            if st.iter().any(|x| x["id"].as_i64() == Some(sid)) {
+                aid = row["id"].as_i64().unwrap_or(0);
+                steps = st;
+                break;
+            }
+        }
+        if let Some(pos) = steps.iter().position(|x| x["id"].as_i64() == Some(sid)) {
+            if act == "del" {
+                steps.remove(pos);
+            } else {
+                let kind = steps[pos]["kind"].as_str().unwrap_or("wait").to_string();
+                let cfg = match kind.as_str() {
+                    "wait" => {
+                        serde_json::json!({"wait_type": get("f_wait_type"), "amount": get("f_amount"), "unit": get("f_unit"), "date": get("f_date"), "time": get("f_time"), "weekday": get("f_weekday"), "custom_field": get("f_custom_field")})
                     }
-                    serde_json::json!({"match_mode": get("f_match_mode"), "rules": rules})
+                    "email" => {
+                        serde_json::json!({"campaign_id": get("f_campaign_id"), "subject": get("f_subject"), "preheader": get("f_preheader"), "body": get("f_body")})
+                    }
+                    "goal" => {
+                        serde_json::json!({"goal_type": get("f_goal_type"), "benchmark": get("f_benchmark"), "direct_entry": get("f_direct_entry"), "tag": get("f_tag"), "run_when": get("f_run_when"), "list_ids": get("f_list_ids"), "link": get("f_link"), "redirect": get("f_redirect"), "sequence_ids": get("f_sequence_ids"), "products": get("f_products"), "purchase": get("f_purchase")})
+                    }
+                    "condition" => {
+                        let n = get("f_rule_count")
+                            .parse::<usize>()
+                            .unwrap_or(1)
+                            .min(10)
+                            .max(1);
+                        let mut rules = Vec::new();
+                        for j in 0..n {
+                            let p = get(&format!("f_param_{j}"));
+                            let o = get(&format!("f_op_{j}"));
+                            let v = get(&format!("f_value_{j}"));
+                            if !p.is_empty() {
+                                rules.push(serde_json::json!({"param": p, "op": o, "value": v}));
+                            }
+                        }
+                        serde_json::json!({"match_mode": get("f_match_mode"), "rules": rules})
+                    }
+                    _ => serde_json::json!({}),
+                };
+                steps[pos]["cfg"] = serde_json::Value::String(cfg.to_string());
+                if act == "up" && pos > 0 {
+                    steps.swap(pos, pos - 1);
                 }
-                _ => serde_json::json!({}),
-            };
-            steps[pos]["cfg"] = serde_json::Value::String(cfg.to_string());
-            if act == "up" && pos > 0 { steps.swap(pos, pos - 1); }
-            if act == "down" && pos + 1 < steps.len() { steps.swap(pos, pos + 1); }
+                if act == "down" && pos + 1 < steps.len() {
+                    steps.swap(pos, pos + 1);
+                }
+            }
+            let _ = s.db.automation_steps_replace(aid, &steps).await;
         }
-        let _ = s.db.automation_steps_replace(aid, &steps).await;
+        redirect_to(&format!("/admin/automation/edit?id={aid}"))
     }
-    redirect_to(&format!("/admin/automation/edit?id={aid}"))
-}
 
-async fn admin_automation_save(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
-    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
-    let id = get("id").parse::<i64>().unwrap_or(0);
-    let title = get("title");
-    if title.is_empty() { return redirect_to("/admin/automation/edit?id=0&msg=judul%20kosong"); }
-    let tags: Vec<serde_json::Value> = f.iter().filter(|(k, _)| k.as_str() == "trigger_tags")
-        .map(|(_, v)| serde_json::json!(v.parse::<i64>().unwrap_or(0))).collect();
-    let settings = serde_json::json!({
-        "tags": tags, "select_type": get("select_type"),
-        "run_multiple": get("run_multiple"), "__force_run_actions": get("force"),
-    }).to_string();
-    let conditions = serde_json::json!({ "run_multiple": get("run_multiple") }).to_string();
-    let subs = if id > 0 { s.db.crm_automation_get(id).await.and_then(|v| v["subscribers_count"].as_i64()).unwrap_or(0) } else { 0 };
-    let local_tags: Vec<(i64, String)> = s.db.crm_groups("tag").await.iter().map(|(i, n, _)| (*i, n.clone())).collect();
-    let mut src_ids: Vec<String> = vec![];
-    if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
-        if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
-            if let Some(ts) = gj["tags"].as_array() {
-                for v in &tags {
-                    let lid = v.as_i64().unwrap_or(0);
-                    if let Some(nm) = local_tags.iter().find(|(i, _)| *i == lid).map(|(_, n)| n) {
-                        if let Some(sid) = ts.iter().find(|t| t["name"].as_str() == Some(nm.as_str())).and_then(|t| t["id"].as_i64()) { src_ids.push(sid.to_string()); }
+    async fn admin_automation_save(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+        if !s.auth.csrf_ok(&headers, &get("csrf")).await {
+            return admin_deny();
+        }
+        let id = get("id").parse::<i64>().unwrap_or(0);
+        let title = get("title");
+        if title.is_empty() {
+            return redirect_to("/admin/automation/edit?id=0&msg=judul%20kosong");
+        }
+        let tags: Vec<serde_json::Value> = f
+            .iter()
+            .filter(|(k, _)| k.as_str() == "trigger_tags")
+            .map(|(_, v)| serde_json::json!(v.parse::<i64>().unwrap_or(0)))
+            .collect();
+        let settings = serde_json::json!({
+            "tags": tags, "select_type": get("select_type"),
+            "run_multiple": get("run_multiple"), "__force_run_actions": get("force"),
+        })
+        .to_string();
+        let conditions = serde_json::json!({ "run_multiple": get("run_multiple") }).to_string();
+        let subs = if id > 0 {
+            s.db.crm_automation_get(id)
+                .await
+                .and_then(|v| v["subscribers_count"].as_i64())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let local_tags: Vec<(i64, String)> =
+            s.db.crm_groups("tag")
+                .await
+                .iter()
+                .map(|(i, n, _)| (*i, n.clone()))
+                .collect();
+        let mut src_ids: Vec<String> = vec![];
+        if let Ok(txt) = std::fs::read_to_string("data/fluentcrm_groups.json") {
+            if let Ok(gj) = serde_json::from_str::<serde_json::Value>(&txt) {
+                if let Some(ts) = gj["tags"].as_array() {
+                    for v in &tags {
+                        let lid = v.as_i64().unwrap_or(0);
+                        if let Some(nm) = local_tags.iter().find(|(i, _)| *i == lid).map(|(_, n)| n)
+                        {
+                            if let Some(sid) = ts
+                                .iter()
+                                .find(|t| t["name"].as_str() == Some(nm.as_str()))
+                                .and_then(|t| t["id"].as_i64())
+                            {
+                                src_ids.push(sid.to_string());
+                            }
+                        }
                     }
                 }
             }
         }
+        let src = src_ids.join(",");
+        let r =
+            s.db.crm_automation_put(
+                id,
+                &title,
+                &get("status"),
+                &conditions,
+                &settings,
+                subs,
+                &get("description"),
+                &src,
+            )
+            .await;
+        match r {
+            Ok(_) => redirect_to("/admin/automation?msg=automation%20disimpan"),
+            Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
+        }
     }
-    let src = src_ids.join(",");
-    let r = s.db.crm_automation_put(id, &title, &get("status"), &conditions, &settings, subs, &get("description"), &src).await;
-    match r {
-        Ok(_) => redirect_to("/admin/automation?msg=automation%20disimpan"),
-        Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
+
+    async fn admin_automation_delete(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
+        if !s.auth.csrf_ok(&headers, &get("csrf")).await {
+            return admin_deny();
+        }
+        match s
+            .db
+            .crm_automation_del(get("id").parse::<i64>().unwrap_or(0))
+            .await
+        {
+            Ok(_) => redirect_to("/admin/automation?msg=automation%20dihapus"),
+            Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
+        }
     }
-}
 
-async fn admin_automation_delete(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let get = |k: &str| f.get(k).cloned().unwrap_or_default().trim().to_string();
-    if !s.auth.csrf_ok(&headers, &get("csrf")).await { return admin_deny(); }
-    match s.db.crm_automation_del(get("id").parse::<i64>().unwrap_or(0)).await {
-        Ok(_) => redirect_to("/admin/automation?msg=automation%20dihapus"),
-        Err(e) => redirect_to(&format!("/admin/automation?msg={}", urlencode(&e))),
-    }
-}
-
-
-/// Webhook SMTP2GO — terima event delivered/open/click/bounce dll.
-/// Validasi: header X-Smtp2go-Api-Key harus sama dengan API key di DB.
-async fn smtp2go_webhook(State(s): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> impl IntoResponse {
-    let provided = headers.get("x-smtp2go-api-key").and_then(|v| v.to_str().ok())
-        .or_else(|| headers.get("authorization").and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer ").map(|x| x.trim())))
-        .unwrap_or("");
-    let key_ok = match smtp_config(&s).await {
-        Some(c) => c.mode == "api" && !provided.is_empty() && provided == c.pass,
-        None => false,
-    };
-    if !key_ok { return (StatusCode::UNAUTHORIZED, "invalid webhook key".to_string()); }
-    let raw = String::from_utf8_lossy(&body).to_string();
-    let is_form = headers.get("content-type").and_then(|v| v.to_str().ok())
-        .map(|v| v.contains("form-urlencoded")).unwrap_or(false);
-    let v: serde_json::Value = if is_form {
-        let mut m = serde_json::Map::new();
-        for pair in raw.split('&') {
-            let mut it = pair.splitn(2, '=');
-            let k = it.next().unwrap_or("");
-            let val = it.next().unwrap_or("");
-            let dec = |x: &str| {
-                let mut out = String::new(); let b = x.as_bytes(); let mut i = 0;
-                while i < b.len() {
-                    if b[i] == b'%' && i + 2 < b.len() {
-                        if let Ok(h) = u8::from_str_radix(&x[i+1..i+3], 16) { out.push(h as char); i += 3; continue; }
+    /// Webhook SMTP2GO — terima event delivered/open/click/bounce dll.
+    /// Validasi: header X-Smtp2go-Api-Key harus sama dengan API key di DB.
+    async fn smtp2go_webhook(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        body: axum::body::Bytes,
+    ) -> impl IntoResponse {
+        let provided = headers
+            .get("x-smtp2go-api-key")
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| {
+                headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer ").map(|x| x.trim()))
+            })
+            .unwrap_or("");
+        let key_ok = match smtp_config(&s).await {
+            Some(c) => c.mode == "api" && !provided.is_empty() && provided == c.pass,
+            None => false,
+        };
+        if !key_ok {
+            return (StatusCode::UNAUTHORIZED, "invalid webhook key".to_string());
+        }
+        let raw = String::from_utf8_lossy(&body).to_string();
+        let is_form = headers
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.contains("form-urlencoded"))
+            .unwrap_or(false);
+        let v: serde_json::Value = if is_form {
+            let mut m = serde_json::Map::new();
+            for pair in raw.split('&') {
+                let mut it = pair.splitn(2, '=');
+                let k = it.next().unwrap_or("");
+                let val = it.next().unwrap_or("");
+                let dec = |x: &str| {
+                    let mut out = String::new();
+                    let b = x.as_bytes();
+                    let mut i = 0;
+                    while i < b.len() {
+                        if b[i] == b'%' && i + 2 < b.len() {
+                            if let Ok(h) = u8::from_str_radix(&x[i + 1..i + 3], 16) {
+                                out.push(h as char);
+                                i += 3;
+                                continue;
+                            }
+                        }
+                        if b[i] == b'+' {
+                            out.push(' ');
+                        } else {
+                            out.push(b[i] as char);
+                        }
+                        i += 1;
                     }
-                    if b[i] == b'+' { out.push(' '); } else { out.push(b[i] as char); }
-                    i += 1;
+                    out
+                };
+                m.insert(dec(k), serde_json::Value::String(dec(val)));
+            }
+            serde_json::Value::Object(m)
+        } else {
+            match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(_) => return (StatusCode::BAD_REQUEST, "invalid json".to_string()),
+            }
+        };
+        let event = v["event"].as_str().unwrap_or("").to_string();
+        let email = v["email"]
+            .as_str()
+            .or_else(|| v["rcpt"].as_str())
+            .or_else(|| v["recipient"].as_str())
+            .or_else(|| v["recipients"][0].as_str())
+            .or_else(|| v["to"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let email_id = v["email_id"].as_str().unwrap_or("").to_string();
+        let subject = v["subject"].as_str().unwrap_or("").to_string();
+        let bounce = v["bounce"].as_str().unwrap_or("").to_string();
+        if event.is_empty() {
+            return (StatusCode::BAD_REQUEST, "missing event".to_string());
+        }
+        match s
+            .db
+            .smtp_event_add(&email, &event, &email_id, &subject, &bounce, &raw)
+            .await
+        {
+            Ok(_) => (StatusCode::OK, "ok".to_string()),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+        }
+    }
+
+    async fn admin_smtp(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let cfg = s.db.smtp_get().await;
+        let ready = smtp_config(&s).await.is_some();
+        let msg = q.get("msg").map(|x| x.as_str());
+        Html(dc_academy_rust::admin_render::smtp_page(
+            cfg.as_ref(),
+            ready,
+            msg,
+            &session_email(&s, &headers).await,
+            &csrf_of(&headers),
+        ))
+        .into_response()
+    }
+    async fn admin_smtp_save(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        if !require_admin(&s, &headers).await {
+            return admin_deny();
+        }
+        let csrf = csrf_of(&headers);
+        if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let get = |k: &str| {
+            f.get(k)
+                .map(|x| x.as_str().trim().to_string())
+                .unwrap_or_default()
+        };
+        let port = get("port").parse::<i64>().unwrap_or(587).clamp(1, 65535);
+        let secure = if get("secure") == "1" { 1 } else { 0 };
+        let mode = if get("mode") == "api" { "api" } else { "smtp" };
+        match s
+            .db
+            .smtp_put(
+                &get("host"),
+                port,
+                &get("user"),
+                &get("pass"),
+                &get("from"),
+                secure,
+                mode,
+            )
+            .await
+        {
+            Ok(_) => redirect_to("/admin/smtp?msg=konfigurasi%20tersimpan"),
+            Err(e) => redirect_to(&format!("/admin/smtp?msg={}", urlencode(&e))),
+        }
+    }
+
+    async fn campaign_send_common(
+        s: &AppState,
+        headers: &HeaderMap,
+        f: &HashMap<String, String>,
+        segmen: bool,
+    ) -> axum::response::Response {
+        if !require_admin(s, headers).await {
+            return admin_deny();
+        }
+        let csrf = csrf_of(headers);
+        if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+            return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+        }
+        let Some(cfg) = smtp_config(s).await else {
+            return redirect_to("/admin/campaign?msg=SMTP%20belum%20terkonfigurasi");
+        };
+        let id: i64 = f.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let Some(camp) = s.db.crm_campaign_get(id).await else {
+            return redirect_to("/admin/campaign?msg=campaign%20tidak%20ditemukan");
+        };
+        let subject = camp["subject"].as_str().unwrap_or("").to_string();
+        let body = camp["body"].as_str().unwrap_or("").to_string();
+        if subject.is_empty() || body.is_empty() {
+            return redirect_to(&format!(
+                "/admin/campaign/edit?id={id}&msg=subject/body%20kosong",
+                id = id
+            ));
+        }
+        let quota = s.db.campaign_send_count(&chrono_date_today()).await;
+        let emails: Vec<String> = if segmen {
+            let limit: i64 = f
+                .get("limit")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(25)
+                .clamp(1, 200);
+            let left = (200 - quota).min(limit);
+            if left <= 0 {
+                return redirect_to("/admin/campaign?msg=kuota%20harian%20habis");
+            }
+            s.db.crm_contacts(None, None, 1, left)
+                .await
+                .1
+                .iter()
+                .filter_map(|r| r["email"].as_str().map(|x| x.to_string()))
+                .filter(|e| e.contains('@'))
+                .collect()
+        } else {
+            vec![f
+                .get("email")
+                .map(|x| x.trim().to_string())
+                .unwrap_or_default()]
+            .into_iter()
+            .filter(|e| e.contains('@'))
+            .collect()
+        };
+        let mut ok = 0;
+        let mut fail = 0;
+        for em in &emails {
+            let html = format!("{}<div style=\"font:12px sans-serif;color:#888;margin-top:24px\"><a href=\"{{unsubscribe_url}}\">Berhenti berlangganan</a></div>", body);
+            match dc_academy_rust::mailer::send(&cfg, em, &subject, &html).await {
+                Ok(_) => {
+                    ok += 1;
+                    let _ = s.db.campaign_send_add(id, em, "ok", "").await;
                 }
-                out
-            };
-            m.insert(dec(k), serde_json::Value::String(dec(val)));
+                Err(e) => {
+                    fail += 1;
+                    let _ = s.db.campaign_send_add(id, em, "fail", &e).await;
+                }
+            }
+            if segmen {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            }
         }
-        serde_json::Value::Object(m)
-    } else {
-        match serde_json::from_str(&raw) { Ok(v) => v, Err(_) => return (StatusCode::BAD_REQUEST, "invalid json".to_string()) }
-    };
-    let event = v["event"].as_str().unwrap_or("").to_string();
-    let email = v["email"].as_str()
-        .or_else(|| v["rcpt"].as_str())
-        .or_else(|| v["recipient"].as_str())
-        .or_else(|| v["recipients"][0].as_str())
-        .or_else(|| v["to"].as_str())
-        .unwrap_or("").to_string();
-    let email_id = v["email_id"].as_str().unwrap_or("").to_string();
-    let subject = v["subject"].as_str().unwrap_or("").to_string();
-    let bounce = v["bounce"].as_str().unwrap_or("").to_string();
-    if event.is_empty() { return (StatusCode::BAD_REQUEST, "missing event".to_string()); }
-    match s.db.smtp_event_add(&email, &event, &email_id, &subject, &bounce, &raw).await {
-        Ok(_) => (StatusCode::OK, "ok".to_string()),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+        redirect_to(&format!(
+            "/admin/campaign/edit?id={id}&msg=terkirim%20{ok}%20gagal%20{fail}",
+            id = id,
+            ok = ok,
+            fail = fail
+        ))
     }
-}
-
-async fn admin_smtp(
-    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let cfg = s.db.smtp_get().await;
-    let ready = smtp_config(&s).await.is_some();
-    let msg = q.get("msg").map(|x| x.as_str());
-    Html(dc_academy_rust::admin_render::smtp_page(cfg.as_ref(), ready, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
-}
-async fn admin_smtp_save(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse {
-    if !require_admin(&s, &headers).await { return admin_deny(); }
-    let csrf = csrf_of(&headers);
-    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
-        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    async fn admin_campaign_send_test(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        campaign_send_common(&s, &headers, &f, false).await
     }
-    let get = |k: &str| f.get(k).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
-    let port = get("port").parse::<i64>().unwrap_or(587).clamp(1, 65535);
-    let secure = if get("secure") == "1" { 1 } else { 0 };
-    let mode = if get("mode") == "api" { "api" } else { "smtp" };
-    match s.db.smtp_put(&get("host"), port, &get("user"), &get("pass"), &get("from"), secure, mode).await {
-        Ok(_) => redirect_to("/admin/smtp?msg=konfigurasi%20tersimpan"),
-        Err(e) => redirect_to(&format!("/admin/smtp?msg={}", urlencode(&e))),
+    async fn admin_campaign_send_segment(
+        State(s): State<AppState>,
+        headers: HeaderMap,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        campaign_send_common(&s, &headers, &f, true).await
     }
-}
-
-async fn campaign_send_common(
-    s: &AppState, headers: &HeaderMap, f: &HashMap<String, String>, segmen: bool,
-) -> axum::response::Response {
-    if !require_admin(s, headers).await { return admin_deny(); }
-    let csrf = csrf_of(headers);
-    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
-        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
-    }
-    let Some(cfg) = smtp_config(s).await else {
-        return redirect_to("/admin/campaign?msg=SMTP%20belum%20terkonfigurasi");
-    };
-    let id: i64 = f.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let Some(camp) = s.db.crm_campaign_get(id).await else {
-        return redirect_to("/admin/campaign?msg=campaign%20tidak%20ditemukan");
-    };
-    let subject = camp["subject"].as_str().unwrap_or("").to_string();
-    let body = camp["body"].as_str().unwrap_or("").to_string();
-    if subject.is_empty() || body.is_empty() {
-        return redirect_to(&format!("/admin/campaign/edit?id={id}&msg=subject/body%20kosong", id=id));
-    }
-    let quota = s.db.campaign_send_count(&chrono_date_today()).await;
-    let emails: Vec<String> = if segmen {
-        let limit: i64 = f.get("limit").and_then(|v| v.parse().ok()).unwrap_or(25).clamp(1, 200);
-        let left = (200 - quota).min(limit);
-        if left <= 0 { return redirect_to("/admin/campaign?msg=kuota%20harian%20habis"); }
-        s.db.crm_contacts(None, None, 1, left).await.1.iter()
-            .filter_map(|r| r["email"].as_str().map(|x| x.to_string()))
-            .filter(|e| e.contains('@')).collect()
-    } else {
-        vec![f.get("email").map(|x| x.trim().to_string()).unwrap_or_default()]
-            .into_iter().filter(|e| e.contains('@')).collect()
-    };
-    let mut ok = 0; let mut fail = 0;
-    for em in &emails {
-        let html = format!("{}<div style=\"font:12px sans-serif;color:#888;margin-top:24px\"><a href=\"{{unsubscribe_url}}\">Berhenti berlangganan</a></div>", body);
-        match dc_academy_rust::mailer::send(&cfg, em, &subject, &html).await {
-            Ok(_) => { ok += 1; let _ = s.db.campaign_send_add(id, em, "ok", "").await; },
-            Err(e) => { fail += 1; let _ = s.db.campaign_send_add(id, em, "fail", &e).await; },
-        }
-        if segmen { tokio::time::sleep(std::time::Duration::from_millis(1200)).await; }
-    }
-    redirect_to(&format!("/admin/campaign/edit?id={id}&msg=terkirim%20{ok}%20gagal%20{fail}", id=id, ok=ok, fail=fail))
-}
-async fn admin_campaign_send_test(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse { campaign_send_common(&s, &headers, &f, false).await }
-async fn admin_campaign_send_segment(
-    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
-) -> impl IntoResponse { campaign_send_common(&s, &headers, &f, true).await }
 
     let app = Router::new()
         .route("/webhook/smtp2go", post(smtp2go_webhook))
@@ -2445,18 +2996,33 @@ async fn admin_campaign_send_segment(
         .route("/admin/campaign/edit", get(admin_campaign_edit))
         .route("/admin/campaign/save", post(admin_campaign_save))
         .route("/admin/campaign/send_test", post(admin_campaign_send_test))
-        .route("/admin/campaign/send_segment", post(admin_campaign_send_segment))
+        .route(
+            "/admin/campaign/send_segment",
+            post(admin_campaign_send_segment),
+        )
         .route("/admin/campaign/delete", post(admin_campaign_delete))
         .route("/admin/automation", get(admin_automation))
         .route("/admin/automation/edit", get(admin_automation_edit))
         .route("/admin/automation/run", post(admin_automation_run))
-  .route("/admin/automation/enroll", post(admin_automation_enroll))
-  .route("/admin/automation/step/add", post(admin_automation_step_add))
-        .route("/admin/automation/step/edit", post(admin_automation_step_edit))
+        .route("/admin/automation/enroll", post(admin_automation_enroll))
+        .route(
+            "/admin/automation/step/add",
+            post(admin_automation_step_add),
+        )
+        .route(
+            "/admin/automation/step/edit",
+            post(admin_automation_step_edit),
+        )
         .route("/admin/automation/save", post(admin_automation_save))
         .route("/admin/automation/delete", post(admin_automation_delete))
-        .route("/admin/crm/contact", get(admin_crm_contact_edit).post(admin_crm_contact))
-        .route("/admin/crm/import", get(admin_crm_import).post(admin_crm_import_run))
+        .route(
+            "/admin/crm/contact",
+            get(admin_crm_contact_edit).post(admin_crm_contact),
+        )
+        .route(
+            "/admin/crm/import",
+            get(admin_crm_import).post(admin_crm_import_run),
+        )
         .route("/admin/crm/contact/delete", post(admin_crm_contact_delete))
         .route("/admin/crm/group/add", post(admin_crm_group_add))
         .route("/admin/crm/group/delete", post(admin_crm_group_delete))
