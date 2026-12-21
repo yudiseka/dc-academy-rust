@@ -745,12 +745,36 @@ pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], ta
 
 
 
-/// Bagian langkah automation (konsep FluentCRM: trigger → wait → email → goal/condition).
+/// Bagian langkah automation — mengikuti konsep FluentCRM (docs.fluentcrm.com).
+/// Trigger → Primary/Email Actions → Goals/Benchmark → Conditional (Yes/No).
 pub fn automation_steps_section(
     automation_id: i64, steps: &[serde_json::Value], tags: &[(i64, String)],
     campaigns: &[(i64, String)], csrf: &str,
 ) -> String {
     let esc = crate::render::esc;
+    let GOALS: &[(&str, &str)] = &[
+        ("contact_added_to_list", "Kontak masuk List"), ("list_removed", "Kontak keluar List"),
+        ("tag_applied", "Tag diterapkan"), ("tag_removed", "Tag dicabut"),
+        ("link_click", "Link diklik"), ("email_sequence_completed", "Sequence email selesai"),
+        ("woocommerce_order", "Order WooCommerce diterima"), ("edd_order", "Order EDD sukses"),
+        ("fluentcart_paid", "Order FluentCart dibayar"), ("surecart_order", "Order SureCart diterima"),
+        ("edd_recurring", "Langganan EDD aktif"),
+    ];
+    let PARAMS: &[(&str, &str)] = &[
+        ("first_name", "First Name"), ("last_name", "Last Name"), ("email", "Email"),
+        ("city", "City"), ("state", "State"), ("country", "Country"), ("phone", "Phone"),
+        ("tags", "Tags"), ("lists", "Lists"), ("wp_role", "WP User Role"), ("status", "Status"),
+        ("last_email_sent", "Last Email Sent"), ("last_email_clicked", "Last Email Clicked"),
+        ("last_email_open", "Last Email Open"),
+    ];
+    let OPS: &[(&str, &str)] = &[
+        ("equals", "="), ("not_equals", "≠"), ("includes", "mengandung"),
+        ("not_includes", "tidak mengandung"), ("empty", "kosong"), ("not_empty", "tidak kosong"),
+        ("greater_than", ">" ), ("less_than", "<"),
+    ];
+    let opt = |items: &[(&str, &str)], cur: &str| items.iter().map(|(v, l)| format!(
+        "<option value='{v}'{on}>{l}</option>", v = v, on = if cur == *v { " selected" } else { "" }, l = esc(l))).collect::<String>();
+
     let mut rows = String::new();
     for (i, st) in steps.iter().enumerate() {
         let sid = st["id"].as_i64().unwrap_or(0);
@@ -758,54 +782,106 @@ pub fn automation_steps_section(
         let cfg: serde_json::Value = st["cfg"].as_str()
             .and_then(|x| serde_json::from_str(x).ok()).unwrap_or_default();
         let g = |k: &str| cfg[k].as_str().unwrap_or("");
+        let goal_name = GOALS.iter().find(|(v, _)| *v == g("goal_type")).map(|(_, l)| *l).unwrap_or("Goal");
         let label = match kind {
-            "wait" => format!("Tunggu {} {}", esc(g("amount")), esc(g("unit"))),
+            "wait" => format!("Tunggu {}", esc(g("amount"))),
             "email" => format!("Kirim email: {}", esc(g("subject"))),
-            "goal" => format!("Goal: tag {}", esc(g("tag"))),
-            "condition" => format!("Syarat: tag {} ({})", esc(g("tag")), esc(g("mode"))),
+            "goal" => format!("Goal: {goal}", goal = esc(goal_name)),
+            "condition" => format!("Syarat: {} kondisi", cfg["rules"].as_array().map(|a| a.len()).unwrap_or(0)),
             _ => esc(kind),
         };
         let detail = match kind {
-            "wait" => format!("Jeda {} {}", esc(g("amount")), esc(g("unit"))),
+            "wait" => format!("Tipe: {} · {}{}", esc(g("wait_type")), esc(g("amount")), esc(g("unit"))),
             "email" => {
                 let c = cfg["campaign_id"].as_str().unwrap_or("");
-                if c.is_empty() { format!("Subject: {}", esc(g("subject"))) }
-                else { format!("Campaign #{}", esc(c)) }
+                if c.is_empty() { format!("Subject: {}", esc(g("subject"))) } else { format!("Campaign #{}", esc(c)) }
             }
-            "goal" => format!("Hentikan langkah jika kontak masuk tag `{}`", esc(g("tag"))),
-            "condition" => format!("Lanjutkan jika kontak punya tag `{}` (mode {})", esc(g("tag")), esc(g("mode"))),
+            "goal" => format!("Benchmark: {} · langsung masuk: {}", esc(g("benchmark")), esc(g("direct_entry"))),
+            "condition" => format!("Cocok: {} · cabang Ya/Tersedia", esc(g("match_mode"))),
             _ => String::new(),
         };
-        let tag_opts: String = tags.iter().map(|(id, n)| format!("<option value='{id}'{on}>{n}</option>",
-            id = id, on = if g("tag") == id.to_string() { " selected" } else { "" }, n = esc(n))).collect();
-        let camp_opts: String = campaigns.iter().map(|(id, t)| format!("<option value='{id}'{on}>{t}</option>",
-            id = id, on = if cfg["campaign_id"].as_str().unwrap_or("") == id.to_string() { " selected" } else { "" }, t = esc(t))).collect();
-        let unit_opts = |cur: &str| ["menit", "jam", "hari"].iter().map(|u| format!("<option value='{u}'{on}>{u}</option>",
-            u = u, on = if g("unit") == *u { " selected" } else { "" })).collect::<String>();
+        let camp_opts = campaigns.iter().map(|(id, t)| format!("<option value='{id}'{on}>{t}</option>",
+            id = id, on = if cfg["campaign_id"].as_str().unwrap_or("") == id.to_string() { " selected" } else { "" }, t = esc(t))).collect::<String>();
+        let tag_opts: String = tags.iter().map(|(tid, nm)| {
+            let sel = if g("tag") == tid.to_string() { " selected" } else { "" };
+            format!("<option value='{tid}'{sel}>{}</option>", esc(nm))
+        }).collect();
         let fields = match kind {
-            "wait" => format!("<div class=formrow><label>Jumlah</label><input name=f_amount type=number min=1 value='{}'></div>\
-<div class=formrow><label>Unit</label><select name=f_unit>{}</select></div>", esc(g("amount")), unit_opts(g("unit"))),
+            "wait" => {
+                let wt = g("wait_type");
+                let extra = match wt {
+                    "date" => format!("<div class=formrow><label>Tanggal</label><input name=f_date type=date value='{}'></div>\
+<div class=formrow><label>Jam</label><input name=f_time type=time value='{}'></div>", esc(g("date")), esc(g("time"))),
+                    "weekday" => format!("<div class=formrow><label>Hari (0=Min, 1=Sen, …)</label><input name=f_weekday value='{}' placeholder='1,3,5'></div>\
+<div class=formrow><label>Jam</label><input name=f_time type=time value='{}'></div>", esc(g("weekday")), esc(g("time"))),
+                    "custom_field" => format!("<div class=formrow><label>Nama custom field</label><input name=f_custom_field value='{}'></div>", esc(g("custom_field"))),
+                    _ => format!("<div class=formrow><label>Jumlah</label><input name=f_amount type=number min=1 value='{}'></div>\
+<div class=formrow><label>Unit</label><select name=f_unit>{}</select></div>", esc(g("amount")),
+                        opt(&[("menit","menit"),("jam","jam"),("hari","hari"),("bulan","bulan")], g("unit"))),
+                };
+                format!("<div class=formrow><label>Tipe tunggu</label><select name=f_wait_type>{}</select></div>{extra}",
+                    opt(&[("period","Periode"),("date","Sampai tanggal"),("weekday","Hari tertentu"),("custom_field","Custom field")], wt))
+            }
             "email" => format!("<div class=formrow><label>Gunakan campaign (opsional)</label><select name=f_campaign_id><option value=''>— tulis sendiri —</option>{camp}</select></div>\
 <div class=formrow><label>Subject</label><input name=f_subject value='{sub}'></div>\
 <div class=formrow><label>Pre-header</label><input name=f_preheader value='{pre}'></div>\
 <div class=formrow><label>Isi email</label><textarea name=f_body rows=5>{body}</textarea></div>",
                 camp = camp_opts, sub = esc(g("subject")), pre = esc(g("preheader")), body = esc(g("body"))),
-            "goal" | "condition" => format!("<div class=formrow><label>Tag</label><select name=f_tag>{tag}</select></div>\
-<div class=formrow><label>Mode</label><select name=f_mode><option value='any'{a}>any</option><option value='all'{b}>all</option></select></div>",
-                tag = tag_opts, a = if g("mode") == "all" { "" } else { " selected" }, b = if g("mode") == "all" { " selected" } else { "" }),
+            "goal" => {
+                let gt = g("goal_type");
+                let extra = match gt {
+                    "tag_applied" | "tag_removed" => format!("<div class=formrow><label>Tag</label><select name=f_tag>{tag}</select></div>\
+<div class=formrow><label>Jalankan ketika</label><select name=f_run_when>{}</select></div>",
+                        opt(&[("any","tag mana saja"),("all","semua tag")], g("run_when")), tag = tag_opts),
+                    "contact_added_to_list" | "list_removed" => format!("<div class=formrow><label>ID List (kosong = semua)</label><input name=f_list_ids value='{}' placeholder='1,2'></div>\
+<div class=formrow><label>Jalankan ketika</label><select name=f_run_when>{}</select></div>",
+                        esc(g("list_ids")), opt(&[("any","list mana saja"),("all","semua list")], g("run_when"))),
+                    "link_click" => format!("<div class=formrow><label>Link (dibuat otomatis oleh sistem)</label><input name=f_link value='{}'></div>\
+<div class=formrow><label>Redirect ke</label><input name=f_redirect value='{}'></div>", esc(g("link")), esc(g("redirect"))),
+                    "email_sequence_completed" => format!("<div class=formrow><label>ID Sequence (kosong = semua)</label><input name=f_sequence_ids value='{}'></div>", esc(g("sequence_ids"))),
+                    _ => format!("<div class=formrow><label>Produk/kategori target (kosong = semua)</label><input name=f_products value='{}' placeholder='123,456'></div>\
+<div class=formrow><label>Tipe pembelian</label><select name=f_purchase>{}</select></div>",
+                        esc(g("products")), opt(&[("any","pembelian apa saja"),("first","pembelian pertama"),("repeat","dari pembelian ke-2")], g("purchase"))),
+                };
+                format!("<div class=formrow><label>Jenis Goal</label><select name=f_goal_type>{}</select></div>\
+<div class=formrow><label>Benchmark</label><select name=f_benchmark>{}</select></div>\
+<div class=formrow><label><input type=checkbox name=f_direct_entry value='1'{de}> Kontak boleh langsung masuk di titik ini</label></div>{extra}",
+                    opt(GOALS, gt), opt(&[("optional","Optional — lanjut tanpa menunggu"),("required","Required — tunggu goal ini")], g("benchmark")),
+                    de = if g("direct_entry") == "1" { " checked" } else { "" })
+            }
+            "condition" => {
+                let rules = cfg["rules"].as_array().cloned().unwrap_or_default();
+                let mut rule_html = String::new();
+                for (j, rule) in rules.iter().enumerate() {
+                    let p = rule["param"].as_str().unwrap_or("");
+                    let o = rule["op"].as_str().unwrap_or("");
+                    let v = rule["value"].as_str().unwrap_or("");
+                    let idx = j.to_string();
+                    rule_html.push_str(&format!("<div class=formrow><label>Kondisi {no} — parameter</label><select name=f_param_{idx}>{plist}</select>\
+<input name=f_op_{idx} placeholder='operator' value='{op}' list=oplist><input name=f_value_{idx} placeholder='nilai' value='{val}'></div>",
+                        no = j + 1, idx = idx, plist = opt(PARAMS, p), op = esc(o), val = esc(v)));
+                }
+                format!("<div class=formrow><label>Cocokkan</label><select name=f_match_mode>{}</select></div>\
+<div class=formrow><label>Jumlah kondisi</label><input name=f_rule_count type=number min=1 max=10 value='{}'></div>\
+{rules_html}<div class=hint>Setiap kondisi: parameter, operator (=, ≠, includes, empty, >, <), nilai. Cabang <b>Ya</b> / <b>Tidak</b> ditentukan saat eksekusi.</div>\
+<datalist id=oplist>{ops}</datalist>",
+                    opt(&[("all","semua kondisi (AND)"),("any","salah satu (OR)")], g("match_mode")),
+                    rules.len().max(1), rules_html = rule_html, ops = OPS.iter().map(|(v, l)| format!("<option value='{v}'>{l}</option>", v = v, l = esc(l))).collect::<String>())
+            }
             _ => String::new(),
         };
-        let up = if i > 0 { format!("<button class=btn-sm type=submit name=act value=up>↑</button>") } else { String::new() };
-        let down = if i + 1 < steps.len() { format!("<button class=btn-sm type=submit name=act value=down>↓</button>") } else { String::new() };
+        let up = if i > 0 { "<button class=btn-sm type=submit name=act value=up>↑</button>".into() } else { String::new() };
+        let down = if i + 1 < steps.len() { "<button class=btn-sm type=submit name=act value=down>↓</button>".into() } else { String::new() };
         rows.push_str(&format!("<div class=card><form method=post action='/admin/automation/step/edit'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=sid value='{sid}'><h4>{no}. {label}</h4><div class=hint>{detail}</div>{fields}\
 <div class=actions><button class=btn type=submit name=act value=save>Simpan langkah</button> {up}{down}\
 <button class=btn-outline-danger type=submit name=act value=del>Hapus</button></div></form></div>",
             no = i + 1, sid = sid, csrf = esc(csrf), label = label, detail = detail, fields = fields, up = up, down = down));
     }
-    let kind_opts = ["wait", "email", "goal", "condition"].iter().map(|k| format!("<option value='{k}'>{k}</option>", k = k)).collect::<String>();
+    let kinds = [("wait","Tunggu"),("email","Kirim Email"),("goal","Goal / Benchmark"),("condition","Condition (Ya/Tidak)")];
+    let kind_opts = kinds.iter().map(|(v, l)| format!("<option value='{v}'>{l}</option>", v = v, l = l)).collect::<String>();
     let empty = if steps.is_empty() { "<div class=empty>Belum ada langkah. Tambah langkah di bawah.</div>" } else { "" };
-    format!("<div class=sec-h><h3>Langkah Automation</h3><span class=muted>Trigger → Tunggu → Email → Goal/Syarat</span></div>{empty}{rows}\
+    format!("<div class=sec-h><h3>Langkah Automation</h3><span class=muted>Trigger → Action/Email → Goal → Condition (Ya/Tidak)</span></div>{empty}{rows}\
 <div class=card><form method=post action='/admin/automation/step/add'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
 <div class=formrow><label>Jenis langkah</label><select name=kind>{kind}</select></div>\

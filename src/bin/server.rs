@@ -2055,9 +2055,19 @@ async fn admin_automation_step_edit(
         else {
             let kind = steps[pos]["kind"].as_str().unwrap_or("wait").to_string();
             let cfg = match kind.as_str() {
-                "wait" => serde_json::json!({"amount": get("f_amount"), "unit": get("f_unit")}),
+                "wait" => serde_json::json!({"wait_type": get("f_wait_type"), "amount": get("f_amount"), "unit": get("f_unit"), "date": get("f_date"), "time": get("f_time"), "weekday": get("f_weekday"), "custom_field": get("f_custom_field")}),
                 "email" => serde_json::json!({"campaign_id": get("f_campaign_id"), "subject": get("f_subject"), "preheader": get("f_preheader"), "body": get("f_body")}),
-                _ => serde_json::json!({"tag": get("f_tag"), "mode": get("f_mode")}),
+                "goal" => serde_json::json!({"goal_type": get("f_goal_type"), "benchmark": get("f_benchmark"), "direct_entry": get("f_direct_entry"), "tag": get("f_tag"), "run_when": get("f_run_when"), "list_ids": get("f_list_ids"), "link": get("f_link"), "redirect": get("f_redirect"), "sequence_ids": get("f_sequence_ids"), "products": get("f_products"), "purchase": get("f_purchase")}),
+                "condition" => {
+                    let n = get("f_rule_count").parse::<usize>().unwrap_or(1).min(10).max(1);
+                    let mut rules = Vec::new();
+                    for j in 0..n {
+                        let p = get(&format!("f_param_{j}")); let o = get(&format!("f_op_{j}")); let v = get(&format!("f_value_{j}"));
+                        if !p.is_empty() { rules.push(serde_json::json!({"param": p, "op": o, "value": v})); }
+                    }
+                    serde_json::json!({"match_mode": get("f_match_mode"), "rules": rules})
+                }
+                _ => serde_json::json!({}),
             };
             steps[pos]["cfg"] = serde_json::Value::String(cfg.to_string());
             if act == "up" && pos > 0 { steps.swap(pos, pos - 1); }
