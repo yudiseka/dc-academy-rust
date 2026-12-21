@@ -72,6 +72,8 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_steps (id BIGINT PRIMARY KEY, automation_id BIGINT NOT NULL, urut INT NOT NULL DEFAULT 0, kind VARCHAR(32) NOT NULL, cfg VARCHAR(4096) NOT NULL DEFAULT '{}', KEY idx_auto (automation_id, urut)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_automation_enrollments (id BIGINT AUTO_INCREMENT PRIMARY KEY, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(24) NOT NULL DEFAULT 'active', step_idx INT NOT NULL DEFAULT 0, next_run_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_enroll (automation_id, email), KEY idx_due (status, next_run_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_automation_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY, enrollment_id BIGINT NOT NULL, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, step_idx INT NOT NULL, kind VARCHAR(32) NOT NULL, result VARCHAR(24) NOT NULL, detail VARCHAR(1024) NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_run (automation_id, created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_smtp_config (id TINYINT PRIMARY KEY, host VARCHAR(255) NOT NULL DEFAULT '', port INT NOT NULL DEFAULT 587, user_name VARCHAR(255) NOT NULL DEFAULT '', pass_secret VARCHAR(512) NOT NULL DEFAULT '', from_addr VARCHAR(255) NOT NULL DEFAULT '', secure TINYINT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS dc_campaign_sends (id BIGINT AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '', sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(campaign_id), INDEX(sent_at))",
             "CREATE TABLE IF NOT EXISTS dc_crm_automations (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, trigger_name VARCHAR(64) NOT NULL DEFAULT 'fluentcrm_contact_added_to_tags', status VARCHAR(32) NOT NULL DEFAULT 'draft', conditions VARCHAR(2048) NOT NULL DEFAULT '', settings VARCHAR(2048) NOT NULL DEFAULT '', subscribers_count INT NOT NULL DEFAULT 0, description VARCHAR(2048) NOT NULL DEFAULT '', source_tag_ids VARCHAR(512) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -898,5 +900,85 @@ impl Db {
         )
         .await
         .map_err(|e| e.to_string())
+    }
+}
+
+
+impl Db {
+    fn txt(row: &mysql_async::Row, i: usize) -> String { row.get::<String, _>(i).unwrap_or_default() }
+
+    pub async fn enroll_add(&self, automation_id: i64, email: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(format!(
+            "INSERT IGNORE INTO dc_crm_automation_enrollments (automation_id,email,status,step_idx,next_run_at) VALUES({aid},'{em}','active',0,NOW())",
+            aid = automation_id, em = email.replace('\'', "''")), ()).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn enrollments(&self, automation_id: i64) -> Vec<serde_json::Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let rows: Vec<mysql_async::Row> = conn.query(format!(
+            "SELECT id,email,status,step_idx,next_run_at FROM dc_crm_automation_enrollments WHERE automation_id={aid} ORDER BY id DESC LIMIT 100",
+            aid = automation_id)).await.unwrap_or_default();
+        rows.iter().map(|r| serde_json::json!({
+            "id": i64v(r,0), "email": Self::txt(r,1), "status": Self::txt(r,2),
+            "step_idx": i64v(r,3), "next_run_at": Self::txt(r,4),
+        })).collect()
+    }
+
+    /// Ambil enrollment yang due untuk diproses runner.
+    pub async fn enroll_due(&self, limit: i64) -> Vec<serde_json::Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let rows: Vec<mysql_async::Row> = conn.query(format!(
+            "SELECT id,automation_id,email,step_idx FROM dc_crm_automation_enrollments WHERE status='active' AND next_run_at<=NOW() ORDER BY next_run_at LIMIT {lim}",
+            lim = limit)).await.unwrap_or_default();
+        rows.iter().map(|r| serde_json::json!({
+            "id": i64v(r,0), "automation_id": i64v(r,1), "email": Self::txt(r,2), "step_idx": i64v(r,3),
+        })).collect()
+    }
+
+    pub async fn enroll_update(&self, id: i64, step_idx: i64, next_run_sql: &str, status: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        conn.exec_drop(format!(
+            "UPDATE dc_crm_automation_enrollments SET step_idx={si},next_run_at={nr},status='{st}' WHERE id={id}",
+            si = step_idx, nr = next_run_sql, st = status.replace('\'', "''"), id = id), ()).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn contact_has_tag(&self, email: &str, tag_id: i64) -> bool {
+        if let Ok(mut c) = self.pool.get_conn().await {
+            let r: Option<mysql_async::Row> = c.query_first(format!(
+                "SELECT 1 FROM dc_crm_contact_tag WHERE email='{}' AND tag_id={}", email.replace('\'', "''"), tag_id)).await.ok().flatten();
+            return r.is_some();
+        }
+        false
+    }
+
+    pub async fn contact_field(&self, email: &str, field: &str) -> String {
+        let allowed = ["name", "phone", "source", "email"];
+        if !allowed.contains(&field) { return String::new(); }
+        if let Ok(mut c) = self.pool.get_conn().await {
+            let r: Option<String> = c.query_first(format!("SELECT {} FROM dc_crm_contacts WHERE email='{}'", field, email.replace('\'', "''"))).await.ok().flatten();
+            return r.unwrap_or_default();
+        }
+        String::new()
+    }
+
+    pub async fn run_log(&self, automation_id: i64, email: &str, step_idx: i64, kind: &str, result: &str, detail: &str) {
+        if let Ok(mut conn) = self.pool.get_conn().await {
+            let _ = conn.exec_drop(format!(
+                "INSERT INTO dc_crm_automation_runs (enrollment_id,automation_id,email,step_idx,kind,result,detail) VALUES(0,{aid},'{em}',{si},'{k}','{r}','{d}')",
+                aid = automation_id, em = email.replace('\'', "''"), si = step_idx,
+                k = kind.replace('\'', "''"), r = result.replace('\'', "''"), d = detail.replace('\'', "''").chars().take(900).collect::<String>()), ()).await;
+        }
+    }
+
+    pub async fn automation_runs(&self, automation_id: i64, limit: i64) -> Vec<serde_json::Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let rows: Vec<mysql_async::Row> = conn.query(format!(
+            "SELECT email,step_idx,kind,result,detail,created_at FROM dc_crm_automation_runs WHERE automation_id={aid} ORDER BY id DESC LIMIT {lim}",
+            aid = automation_id, lim = limit)).await.unwrap_or_default();
+        rows.iter().map(|r| serde_json::json!({
+            "email": Self::txt(r,0), "step_idx": i64v(r,1), "kind": Self::txt(r,2),
+            "result": Self::txt(r,3), "detail": Self::txt(r,4), "created_at": Self::txt(r,5),
+        })).collect()
     }
 }

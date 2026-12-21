@@ -698,7 +698,7 @@ pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &st
     shell_admin("Admin — Automation", &body, email)
 }
 
-pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], steps: &[serde_json::Value], campaigns: &[(i64, String)], msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], steps: &[serde_json::Value], campaigns: &[(i64, String)], enrollments: &[serde_json::Value], runs: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
     let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
     let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
     let st = g("status");
@@ -732,14 +732,15 @@ pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], ta
 <label>Abaiarkan status kontak<select name=force>{fno}{fyes}</select></label></div>\
 <label>Deskripsi<textarea name=description rows=3>{desc}</textarea></label>\
 <div class=actions><button class=btn type=submit>Simpan</button> <a class=ghost href='/admin/automation'>Batal</a></div>\
-</form></div>{steps_section}",
+</form></div>{steps_section}{run_section}",
         sub = crate::design::admin_subnav("automation"), note = note(msg), id = id, csrf = esc(csrf),
         title = esc(g("title")), so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
         tr = "<option value='fluentcrm_contact_added_to_tags'>Tag Applied — kontak masuk ke tag</option>",
         tag_opts = tag_opts, any = selopt("any", "Salah satu tag (any)", any), all = selopt("all", "Semua tag (all)", any),
         rno = selopt("no", "Sekali", run), ryes = selopt("yes", "Setiap kali", run),
         fno = selopt("no", "Tidak", force), fyes = selopt("yes", "Ya", force),
-        desc = esc_textarea(g("description")), steps_section = automation_steps_section(id, steps, tags, campaigns, csrf));
+        desc = esc_textarea(g("description")), steps_section = automation_steps_section(id, steps, tags, campaigns, csrf),
+        run_section = automation_run_section(id, enrollments, runs, csrf));
     shell_admin("Admin — Edit Automation", &body, email)
 }
 
@@ -888,6 +889,30 @@ pub fn automation_steps_section(
 <div class=formrow><label>Jenis langkah</label><select name=kind>{kind}</select></div>\
 <div class=actions><button class=btn type=submit>+ Tambah langkah</button></div></form></div>",
         empty = empty, rows = rows, csrf = esc(csrf), aid = automation_id, kind = kind_opts)
+}
+
+/// Kontrol eksekusi: daftarkan kontak, jalankan tick, lihat log.
+pub fn automation_run_section(aid: i64, enrollments: &[serde_json::Value], runs: &[serde_json::Value], csrf: &str) -> String {
+    let esc = crate::render::esc;
+    fn jval<'a>(v: &'a serde_json::Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+    let en_rows: String = if enrollments.is_empty() { "<div class=empty>Belum ada kontak terdaftar.</div>".into() } else {
+        enrollments.iter().map(|e| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc(jval(e,"email")), esc(jval(e,"status")), e["step_idx"].as_i64().unwrap_or(0), esc(jval(e,"next_run_at")))).collect()
+    };
+    let run_rows: String = if runs.is_empty() { "<div class=empty>Belum ada eksekusi.</div>".into() } else {
+        runs.iter().map(|r| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc(jval(r,"created_at")), esc(jval(r,"email")), esc(jval(r,"kind")), esc(jval(r,"result")), esc(jval(r,"detail")))).collect()
+    };
+    format!("<div class=sec-h><h3>Eksekusi Automation</h3><span class=muted>Daftar kontak → Jalankan tick → Lihat log</span></div>\
+<div class=formcard><form method=post action='/admin/automation/enroll'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
+<div class=formrow><label>Daftarkan kontak (satu email per baris)</label><textarea name=emails rows=4 placeholder='nama@email.com'></textarea></div>\
+<div class=actions><button class=btn type=submit>+ Daftarkan</button></div></form>\
+<form method=post action='/admin/automation/run'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
+<div class=actions><button class=btn-outline type=submit>▶ Jalankan tick</button></div></form></div>\
+<div class=card><h4>Kontak terdaftar ({n_en})</h4><table class=tbl><tr><th>Email</th><th>Status</th><th>Langkah</th><th>Jalan berikutnya</th></tr>{en_rows}</table></div>\
+<div class=card><h4>Log eksekusi ({n_run})</h4><table class=tbl><tr><th>Waktu</th><th>Email</th><th>Langkah</th><th>Hasil</th><th>Detail</th></tr>{run_rows}</table></div>",
+        aid=aid, csrf=esc(csrf), en_rows=en_rows, run_rows=run_rows, n_en=enrollments.len(), n_run=runs.len())
 }
 
 /// Halaman konfigurasi SMTP (diisi sekali saat deploy, disimpan di DB).

@@ -2004,8 +2004,156 @@ async fn admin_automation_edit(
     let steps = s.db.automation_steps(id).await;
     let campaigns: Vec<(i64, String)> = s.db.crm_campaigns().await.iter().map(|c| (
         c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or("").to_string())).collect();
+    let enrollments = s.db.enrollments(id).await;
+    let runs = s.db.automation_runs(id, 50).await;
     let msg = q.get("msg").map(|x| x.as_str());
-    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, &steps, &campaigns, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, &steps, &campaigns, &enrollments, &runs, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+/// Jalankan satu tick automation: proses semua enrollment yang sudah due.
+/// Konsep FluentCRM: wait → send email → goal → condition (Ya lanjut / Tidak berhenti).
+async fn automation_run_tick(s: &AppState) -> (i64, i64, String) {
+    let due = s.db.enroll_due(50).await;
+    let mut ok = 0i64; let mut err = 0i64; let mut lines = Vec::new();
+    for en in due {
+        let eid = en["id"].as_i64().unwrap_or(0);
+        let aid = en["automation_id"].as_i64().unwrap_or(0);
+        let email = en["email"].as_str().unwrap_or("").to_string();
+        let idx = en["step_idx"].as_i64().unwrap_or(0) as usize;
+        let mut steps = s.db.automation_steps(aid).await;
+        steps.sort_by_key(|x| x["urut"].as_i64().unwrap_or(0));
+        if steps.is_empty() {
+            let _ = s.db.enroll_update(eid, 0, "NOW()", "completed").await;
+            lines.push(format!("{}: tidak ada langkah", email));
+            continue;
+        }
+        if idx >= steps.len() {
+            let _ = s.db.enroll_update(eid, idx as i64, "NOW()", "completed").await;
+            lines.push(format!("{}: selesai", email));
+            continue;
+        }
+        let st = &steps[idx];
+        let kind = st["kind"].as_str().unwrap_or("wait").to_string();
+        let cfg: serde_json::Value = st["cfg"].as_str().and_then(|x| serde_json::from_str(x).ok()).unwrap_or_default();
+        let g = |k: &str| cfg[k].as_str().unwrap_or("").to_string();
+        let mut next_idx = idx as i64 + 1;
+        let mut next_sql = "NOW()".to_string();
+        let mut status = "active";
+        let (result, detail) = match kind.as_str() {
+            "wait" => {
+                let wt = g("wait_type");
+                if wt == "date" {
+                    let d = g("date"); let t = if g("time").is_empty() { "00:00:00".into() } else { format!("{}:00", g("time")) };
+                    next_sql = format!("'{} {}'", d, t);
+                } else if wt == "weekday" {
+                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 DAY)".into();
+                } else if wt == "custom_field" {
+                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
+                } else {
+                    let n = g("amount").parse::<i64>().unwrap_or(1).max(1);
+                    let u = match g("unit").as_str() { "menit" => "MINUTE", "jam" => "HOUR", "bulan" => "MONTH", _ => "DAY" };
+                    next_sql = format!("DATE_ADD(NOW(), INTERVAL {} {})", n, u);
+                }
+                ("wait", format!("tunggu → {}", next_sql))
+            }
+            "email" => {
+                match smtp_config(s).await {
+                    None => { status = "failed"; ("fail", "SMTP belum terkonfigurasi".into()) }
+                    Some(cfg_smtp) => {
+                        let subject = if g("campaign_id").is_empty() { g("subject") } else {
+                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
+                            s.db.crm_campaign_get(cid).await.map(|c| c["subject"].as_str().unwrap_or("").to_string()).unwrap_or_default()
+                        };
+                        let body = if g("campaign_id").is_empty() { g("body") } else {
+                            let cid = g("campaign_id").parse::<i64>().unwrap_or(0);
+                            s.db.crm_campaign_get(cid).await.map(|c| c["body"].as_str().unwrap_or("").to_string()).unwrap_or_default()
+                        };
+                        match dc_academy_rust::mailer::send(&cfg_smtp, &email, &subject, &body).await {
+                            Ok(_) => { ok += 1; ("sent", subject) }
+                            Err(e) => { err += 1; status = "failed"; ("fail", e) }
+                        }
+                    }
+                }
+            }
+            "goal" => {
+                let gt = g("goal_type");
+                let reached = match gt.as_str() {
+                    "tag_applied" => {
+                        let tid = g("tag").parse::<i64>().unwrap_or(0);
+                        tid == 0 || s.db.contact_has_tag(&email, tid).await
+                    }
+                    "tag_removed" => {
+                        let tid = g("tag").parse::<i64>().unwrap_or(0);
+                        tid == 0 || !s.db.contact_has_tag(&email, tid).await
+                    }
+                    _ => true, // tipe order/click/sequence butuh event dari webhook; default lanjut
+                };
+                if reached { ("goal_reached", gt) }
+                else if g("benchmark") == "required" {
+                    next_sql = "DATE_ADD(NOW(), INTERVAL 1 HOUR)".into();
+                    ("goal_pending", format!("{} — cek lagi 1 jam", gt))
+                } else { ("goal_skipped", format!("{} (optional)", gt)) }
+            }
+            "condition" => {
+                let rules = cfg["rules"].as_array().cloned().unwrap_or_default();
+                let all = g("match_mode") != "any";
+                let mut matched = if all { !rules.is_empty() } else { false };
+                for r in &rules {
+                    let p = r["param"].as_str().unwrap_or("");
+                    let op = r["op"].as_str().unwrap_or("equals");
+                    let want = r["value"].as_str().unwrap_or("");
+                    let have = if p == "tags" {
+                        let tid = want.parse::<i64>().unwrap_or(0);
+                        if tid > 0 && s.db.contact_has_tag(&email, tid).await { "1".into() } else { String::new() }
+                    } else { s.db.contact_field(&email, p).await };
+                    let hit = match op {
+                        "equals" => have == want,
+                        "not_equals" => have != want,
+                        "includes" => !want.is_empty() && have.contains(want),
+                        "not_includes" => !want.is_empty() && !have.contains(want),
+                        "empty" => have.is_empty(),
+                        "not_empty" => !have.is_empty(),
+                        "greater_than" => have.parse::<f64>().unwrap_or(0.0) > want.parse::<f64>().unwrap_or(0.0),
+                        "less_than" => have.parse::<f64>().unwrap_or(0.0) < want.parse::<f64>().unwrap_or(0.0),
+                        _ => false,
+                    };
+                    if all { matched = matched && hit; } else { matched = matched || hit; }
+                }
+                if matched { ("condition_yes", format!("{} rule cocok", rules.len())) }
+                else { status = "completed"; next_idx = idx as i64 + 1; ("condition_no", "berhenti di cabang Tidak".to_string()) }
+            }
+            _ => ("skip", kind.clone()),
+        };
+        let _ = s.db.enroll_update(eid, next_idx, &next_sql, status).await;
+        s.db.run_log(aid, &email, idx as i64, &kind, &result, &detail).await;
+        lines.push(format!("{}: {} {}", email, kind, result));
+    }
+    if lines.is_empty() { lines.push("tidak ada yang due".into()); }
+    (ok, err, lines.join(" | "))
+}
+
+async fn admin_automation_run(
+  State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
+    if csrf != csrf_of(&headers) { return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response(); }
+    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let (ok, err, detail) = automation_run_tick(&s).await;
+    redirect_to(&format!("/admin/automation/edit?id={aid}&msg=run%20ok%20{ok}%20fail%20{err}%20{}", urlencode(&detail)))
+}
+
+async fn admin_automation_enroll(
+  State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let csrf = f.get("csrf").map(|x| x.as_str()).unwrap_or("");
+    if csrf != csrf_of(&headers) { return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response(); }
+    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let emails: Vec<String> = f.get("emails").map(|x| x.lines().map(|l| l.trim().to_string()).filter(|l| l.contains('@')).collect()).unwrap_or_default();
+    let mut n = 0;
+    for e in &emails { if s.db.enroll_add(aid, e).await.is_ok() { n += 1; } }
+    redirect_to(&format!("/admin/automation/edit?id={aid}&msg=enroll%20{n}"))
 }
 
 async fn admin_automation_step_add(
@@ -2244,7 +2392,9 @@ async fn admin_campaign_send_segment(
         .route("/admin/campaign/delete", post(admin_campaign_delete))
         .route("/admin/automation", get(admin_automation))
         .route("/admin/automation/edit", get(admin_automation_edit))
-        .route("/admin/automation/step/add", post(admin_automation_step_add))
+        .route("/admin/automation/run", post(admin_automation_run))
+  .route("/admin/automation/enroll", post(admin_automation_enroll))
+  .route("/admin/automation/step/add", post(admin_automation_step_add))
         .route("/admin/automation/step/edit", post(admin_automation_step_edit))
         .route("/admin/automation/save", post(admin_automation_save))
         .route("/admin/automation/delete", post(admin_automation_delete))
