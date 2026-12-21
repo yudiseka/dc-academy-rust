@@ -359,7 +359,6 @@ pub fn quiz_scores_page(
     shell_admin("Admin — Skor Quiz", &body, email)
 }
 
-
 /// Halaman CRM Email lokal: kontak + segmentasi (list & tag).
 /// Tidak mengirim email — hanya mengelola data kontak dan pengelompokannya.
 #[allow(clippy::too_many_arguments)]
@@ -376,17 +375,27 @@ pub fn crm_page(
     per_page: i64,
 ) -> String {
     fn urlenc(s: &str) -> String {
-        s.replace('%', "%25").replace('#', "%23").replace('&', "%26").replace(' ', "%20")
+        s.replace('%', "%25")
+            .replace('#', "%23")
+            .replace('&', "%26")
+            .replace(' ', "%20")
     }
     fn opts(groups: &[(i64, String, i64)], selected: Option<&str>, prefix: &str) -> String {
         let mut s = String::new();
         for (id, name, n) in groups {
             let val = format!("{prefix}{id}");
-            let on = if selected == Some(val.as_str()) { " selected" } else { "" };
+            let on = if selected == Some(val.as_str()) {
+                " selected"
+            } else {
+                ""
+            };
             s.push_str(&format!(
                 "<option value='{val}'{on}>{prefix_label}{name} ({n})</option>",
-                val = val, on = on, prefix_label = if prefix == "t:" { "Tag: " } else { "List: " },
-                name = esc(name), n = n
+                val = val,
+                on = on,
+                prefix_label = if prefix == "t:" { "Tag: " } else { "List: " },
+                name = esc(name),
+                n = n
             ));
         }
         s
@@ -409,7 +418,11 @@ pub fn crm_page(
     }).collect();
 
     let pages = ((total.max(1) + per_page - 1) / per_page).max(1);
-    let qf = if filter.is_empty() { String::new() } else { format!("&filter={}", urlenc(filter)) };
+    let qf = if filter.is_empty() {
+        String::new()
+    } else {
+        format!("&filter={}", urlenc(filter))
+    };
     let pager = format!(
         "<div class=actions style='margin:10px 0'><span class=muted>Halaman {page} / {pages} — {total} kontak</span>\
 {prev}<a class='btn-sm' href='/admin/crm?page={next}{qf}'>Berikutnya →</a></div>",
@@ -419,7 +432,9 @@ pub fn crm_page(
 
     let empty = if contacts.is_empty() {
         "<div class='empty'><span class=ic>▤</span><b>Belum ada kontak.</b><div>Tambah kontak pertama lewat form di atas.</div></div>"
-    } else { "" };
+    } else {
+        ""
+    };
 
     let groups_html = |kind: &str, title: &str, groups: &[(i64, String, i64)]| {
         let items: String = groups.iter().map(|(id, name, n)| {
@@ -428,7 +443,11 @@ pub fn crm_page(
 <input type=hidden name=id value='{id}'><button class='btn-outline-danger' type=submit onclick=\"return confirm('Hapus {name}?')\">hapus</button></form></div>",
                 name = esc(name), n = n, kind = kind, id = id)
         }).collect();
-        let placeholder = if kind == "tag" { "Nama tag baru" } else { "Nama list baru" };
+        let placeholder = if kind == "tag" {
+            "Nama tag baru"
+        } else {
+            "Nama list baru"
+        };
         format!("<div class=card><h3>{title} <span class=muted>({cnt})</span></h3>\
 <div class=seg-items>{items}</div>\
 <form class=inline-form method=post action='/admin/crm/group/add'><input type=hidden name=kind value='{kind}'>\
@@ -489,20 +508,30 @@ pub fn crm_contact_edit(
         add_label: &str,
         del_label: &str,
     ) -> String {
-        let items: String = groups.iter().map(|(id, name, _)| {
-            let has = current.iter().any(|x| x == name);
-            let (act, txt, cls) = if has {
-                ("del", del_label, "btn-outline-danger")
-            } else {
-                ("add", add_label, "btn-sm")
-            };
-            format!("<form class=inline-form method=post action='/admin/crm/link'>\
+        let items: String = groups
+            .iter()
+            .map(|(id, name, _)| {
+                let has = current.iter().any(|x| x == name);
+                let (act, txt, cls) = if has {
+                    ("del", del_label, "btn-outline-danger")
+                } else {
+                    ("add", add_label, "btn-sm")
+                };
+                format!(
+                    "<form class=inline-form method=post action='/admin/crm/link'>\
 <input type=hidden name=email value='{em}'><input type=hidden name=kind value='{kind}'>\
 <input type=hidden name=id value='{id}'><input type=hidden name=act value='{act}'>\
 <button class='{cls}' type=submit>{txt} {name}</button></form>",
-                em = esc(em), kind = kind, id = id, act = act, cls = cls,
-                txt = txt, name = esc(name))
-        }).collect();
+                    em = esc(em),
+                    kind = kind,
+                    id = id,
+                    act = act,
+                    cls = cls,
+                    txt = txt,
+                    name = esc(name)
+                )
+            })
+            .collect();
         format!("<div class=card><h3>{title} <span class=muted>({cnt})</span></h3><div class=seg-items>{items}</div></div>",
             title = title, items = items, cnt = groups.len())
     }
@@ -525,14 +554,13 @@ pub fn crm_contact_edit(
     shell_admin("Admin — Ubah Kontak", &body, email)
 }
 
-
 /// Preview hasil baca CSV: (total baris, email valid, email kosong/duplikat dalam file, contoh 5 email).
 pub type CrmImportPreview = (usize, usize, usize, Vec<String>);
 
 /// Halaman impor kontak dari CSV lokal di server (data/audience_csv).
 #[allow(clippy::too_many_arguments)]
 pub fn crm_import_page(
-    files: &[(String, String)],       // (value, label)
+    files: &[(String, String)], // (value, label)
     current: &str,
     lists: &[(i64, String, i64)],
     tags: &[(i64, String, i64)],
@@ -546,14 +574,25 @@ pub fn crm_import_page(
         let mut o = format!("<option value=''>— tidak ada —</option>");
         for (id, name, count) in groups {
             let sel = if *id == selected { " selected" } else { "" };
-            o.push_str(&format!("<option value='{}{}'{}>{} ({})</option>", prefix, id, sel, esc(name), count));
+            o.push_str(&format!(
+                "<option value='{}{}'{}>{} ({})</option>",
+                prefix,
+                id,
+                sel,
+                esc(name),
+                count
+            ));
         }
         o
     }
-    let file_opts = files.iter().map(|(v, l)| {
-        let sel = if v == current { " selected" } else { "" };
-        format!("<option value='{}'{}>{}</option>", esc(v), sel, esc(l))
-    }).collect::<Vec<_>>().join("");
+    let file_opts = files
+        .iter()
+        .map(|(v, l)| {
+            let sel = if v == current { " selected" } else { "" };
+            format!("<option value='{}'{}>{}</option>", esc(v), sel, esc(l))
+        })
+        .collect::<Vec<_>>()
+        .join("");
     let (total, valid, skipped, sample) = match preview {
         Some((t, v, s, ex)) => (*t, *v, *s, ex.clone()),
         None => (0, 0, 0, Vec::new()),
@@ -561,11 +600,25 @@ pub fn crm_import_page(
     let sample_html = if sample.is_empty() {
         String::new()
     } else {
-        format!("<div class=card><h3>Contoh email valid</h3><div class=small>{}</div></div>",
-            sample.iter().map(|e| esc(e)).collect::<Vec<_>>().join("<br>"))
+        format!(
+            "<div class=card><h3>Contoh email valid</h3><div class=small>{}</div></div>",
+            sample
+                .iter()
+                .map(|e| esc(e))
+                .collect::<Vec<_>>()
+                .join("<br>")
+        )
     };
-    let notice = msg.map(|m| format!("<div class='badge ok' style='display:block;margin-bottom:12px'>{}</div>", esc(m))).unwrap_or_default();
-    let body = format!(r#"
+    let notice = msg
+        .map(|m| {
+            format!(
+                "<div class='badge ok' style='display:block;margin-bottom:12px'>{}</div>",
+                esc(m)
+            )
+        })
+        .unwrap_or_default();
+    let body = format!(
+        r#"
 <div class=admin-wrap>{sub}
 <h1>Impor Kontak CRM</h1>{notice}
 <div class=grid>
@@ -596,23 +649,41 @@ pub fn crm_import_page(
 <div class=small>Hanya file dalam daftar di atas yang bisa diimpor. Tidak ada pengiriman email.</div>
 </div></div>"#,
         sub = crate::design::admin_subnav("crm"),
-        notice = notice, total = total, valid = valid, skipped = skipped,
+        notice = notice,
+        total = total,
+        valid = valid,
+        skipped = skipped,
         file_opts = file_opts,
-        list_opts = opts(lists, "l:", sel_list), tag_opts = opts(tags, "t:", sel_tag),
+        list_opts = opts(lists, "l:", sel_list),
+        tag_opts = opts(tags, "t:", sel_tag),
         sample_html = sample_html,
         src_a = esc(current),
-        list_a = sel_list.to_string(), tag_a = sel_tag.to_string(),
+        list_a = sel_list.to_string(),
+        tag_a = sel_tag.to_string(),
     );
     shell_admin("Admin — Impor Kontak CRM", &body, email)
 }
 
 // ---- Campaign & Automation: daftar + editor (konsep FluentCRM) ----
 fn status_badge(st: &str) -> String {
-    let cls = match st { "published" => "ok", "archived" => "info", _ => "warn" };
-    format!("<span class='badge {cls}'>{st}</span>", cls = cls, st = esc(st))
+    let cls = match st {
+        "published" => "ok",
+        "archived" => "info",
+        _ => "warn",
+    };
+    format!(
+        "<span class='badge {cls}'>{st}</span>",
+        cls = cls,
+        st = esc(st)
+    )
 }
 
-pub fn campaign_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn campaign_page(
+    rows: &[serde_json::Value],
+    msg: Option<&str>,
+    email: &str,
+    csrf: &str,
+) -> String {
     let body_rows: String = rows.iter().map(|r| {
         let id = r["id"].as_i64().unwrap_or(0);
         format!("<tr><td><b>{t}</b><div class=small>/{sl}</div></td><td>{sb}</td>\
@@ -625,7 +696,11 @@ pub fn campaign_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str,
             su = esc(r["subject"].as_str().unwrap_or("")), ph = esc(r["pre_header"].as_str().unwrap_or("")),
             up = esc(r["updated_at"].as_str().unwrap_or("")), id = id)
     }).collect();
-    let empty = if rows.is_empty() { "<div class=empty>Belum ada campaign. Import dari FluentCRM atau buat baru.</div>" } else { "" };
+    let empty = if rows.is_empty() {
+        "<div class=empty>Belum ada campaign. Import dari FluentCRM atau buat baru.</div>"
+    } else {
+        ""
+    };
     let body = format!("<div class=subnav-h>{sub}</div>{note}\
 <div class=sec><div class=sec-h><h2>Campaign <span class=muted>({n})</span></h2>\
 <a class='btn-sm' href='/admin/campaign/edit?id=0'>+ Campaign baru</a></div>\
@@ -635,15 +710,41 @@ pub fn campaign_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str,
     shell_admin("Admin — Campaign", &body, email)
 }
 
-pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &str, csrf: &str, smtp_ready: bool, quota: i64, log: &[serde_json::Value]) -> String {
+pub fn campaign_edit(
+    r: Option<&serde_json::Value>,
+    msg: Option<&str>,
+    email: &str,
+    csrf: &str,
+    smtp_ready: bool,
+    quota: i64,
+    log: &[serde_json::Value],
+) -> String {
     let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
     let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
     let st = g("status");
-    let opt = |v: &str, lb: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if st == v { " selected" } else { "" });
-    let sendpanel = if id == 0 { String::new() } else {
-        let logrows = log.iter().map(|l| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            l["sent_at"].as_str().unwrap_or(""), l["email"].as_str().unwrap_or(""),
-            l["status"].as_str().unwrap_or(""), l["error"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("");
+    let opt = |v: &str, lb: &str| {
+        format!(
+            "<option value='{v}'{on}>{lb}</option>",
+            v = v,
+            on = if st == v { " selected" } else { "" }
+        )
+    };
+    let sendpanel = if id == 0 {
+        String::new()
+    } else {
+        let logrows = log
+            .iter()
+            .map(|l| {
+                format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    l["sent_at"].as_str().unwrap_or(""),
+                    l["email"].as_str().unwrap_or(""),
+                    l["status"].as_str().unwrap_or(""),
+                    l["error"].as_str().unwrap_or("")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("");
         let st = if smtp_ready {
             format!("<div class=note>SMTP aktif · kuota hari ini: {quota}/200</div>\
 <div class=actions><form class=inline-form method=post action='/admin/campaign/send_test'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'><input name=email type=email placeholder='email uji' required><button class=btn type=submit>Kirim Uji</button></form>\
@@ -672,7 +773,12 @@ pub fn campaign_edit(r: Option<&serde_json::Value>, msg: Option<&str>, email: &s
     shell_admin("Admin — Edit Campaign", &body, email)
 }
 
-pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn automation_page(
+    rows: &[serde_json::Value],
+    msg: Option<&str>,
+    email: &str,
+    csrf: &str,
+) -> String {
     let body_rows: String = rows.iter().map(|r| {
         let id = r["id"].as_i64().unwrap_or(0);
         let trig: serde_json::Value = serde_json::from_str(r["settings"].as_str().unwrap_or("{}")).unwrap_or_default();
@@ -688,7 +794,11 @@ pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &st
             sub = r["subscribers_count"].as_i64().unwrap_or(0),
             up = esc(r["updated_at"].as_str().unwrap_or("")))
     }).collect();
-    let empty = if rows.is_empty() { "<div class=empty>Belum ada automation.</div>" } else { "" };
+    let empty = if rows.is_empty() {
+        "<div class=empty>Belum ada automation.</div>"
+    } else {
+        ""
+    };
     let body = format!("<div class=subnav-h>{sub}</div>{note}\
 <div class=sec><div class=sec-h><h2>Automation <span class=muted>({n})</span></h2>\
 <a class='btn-sm' href='/admin/automation/edit?id=0'>+ Automation baru</a></div>\
@@ -698,27 +808,74 @@ pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &st
     shell_admin("Admin — Automation", &body, email)
 }
 
-pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], steps: &[serde_json::Value], campaigns: &[(i64, String)], enrollments: &[serde_json::Value], runs: &[serde_json::Value], msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn automation_edit(
+    r: Option<&serde_json::Value>,
+    tags: &[(i64, String)],
+    tag_map: &[(i64, i64)],
+    steps: &[serde_json::Value],
+    campaigns: &[(i64, String)],
+    enrollments: &[serde_json::Value],
+    runs: &[serde_json::Value],
+    msg: Option<&str>,
+    email: &str,
+    csrf: &str,
+) -> String {
     let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
     let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
     let st = g("status");
     let settings: serde_json::Value = serde_json::from_str(g("settings")).unwrap_or_default();
     let conditions: serde_json::Value = serde_json::from_str(g("conditions")).unwrap_or_default();
-    let src_ids: Vec<i64> = g("source_tag_ids").split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let src_ids: Vec<i64> = g("source_tag_ids")
+        .split(',')
+        .filter_map(|x| x.trim().parse().ok())
+        .collect();
     let sel: Vec<String> = if src_ids.is_empty() {
-        settings["tags"].as_array().map(|a| a.iter().map(|v| v.as_i64().unwrap_or(v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0))).map(|x| x.to_string()).collect()).unwrap_or_default()
+        settings["tags"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|v| {
+                        v.as_i64()
+                            .unwrap_or(v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0))
+                    })
+                    .map(|x| x.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
     } else {
-        src_ids.iter().filter_map(|sid| tag_map.iter().find(|(s, _)| s == sid).map(|(_, l)| l.to_string())).collect()
+        src_ids
+            .iter()
+            .filter_map(|sid| {
+                tag_map
+                    .iter()
+                    .find(|(s, _)| s == sid)
+                    .map(|(_, l)| l.to_string())
+            })
+            .collect()
     };
     let tag_opts: String = tags.iter().map(|(tid, name)| {
         let on = if sel.contains(&tid.to_string()) { " checked" } else { "" };
         format!("<label class=chk><input type=checkbox name=trigger_tags value='{tid}'{on}> {name}</label>", tid = tid, on = on, name = esc(name))
     }).collect();
-    let run = settings["run_multiple"].as_str().unwrap_or_else(|| conditions["run_multiple"].as_str().unwrap_or("no"));
+    let run = settings["run_multiple"]
+        .as_str()
+        .unwrap_or_else(|| conditions["run_multiple"].as_str().unwrap_or("no"));
     let force = settings["__force_run_actions"].as_str().unwrap_or("no");
     let any = settings["select_type"].as_str().unwrap_or("any");
-    let opt = |v: &str, lb: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if st == v { " selected" } else { "" });
-    let selopt = |v: &str, lb: &str, cur: &str| format!("<option value='{v}'{on}>{lb}</option>", v = v, on = if cur == v { " selected" } else { "" });
+    let opt = |v: &str, lb: &str| {
+        format!(
+            "<option value='{v}'{on}>{lb}</option>",
+            v = v,
+            on = if st == v { " selected" } else { "" }
+        )
+    };
+    let selopt = |v: &str, lb: &str, cur: &str| {
+        format!(
+            "<option value='{v}'{on}>{lb}</option>",
+            v = v,
+            on = if cur == v { " selected" } else { "" }
+        )
+    };
     let body = format!("<div class=subnav-h>{sub}</div>{note}\
 <div class=formcard><form method=post action='/admin/automation/save'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=id value='{id}'>\
@@ -744,69 +901,142 @@ pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], ta
     shell_admin("Admin — Edit Automation", &body, email)
 }
 
-
-
 /// Bagian langkah automation — mengikuti konsep FluentCRM (docs.fluentcrm.com).
 /// Trigger → Primary/Email Actions → Goals/Benchmark → Conditional (Yes/No).
 pub fn automation_steps_section(
-    automation_id: i64, steps: &[serde_json::Value], tags: &[(i64, String)],
-    campaigns: &[(i64, String)], csrf: &str,
+    automation_id: i64,
+    steps: &[serde_json::Value],
+    tags: &[(i64, String)],
+    campaigns: &[(i64, String)],
+    csrf: &str,
 ) -> String {
     let esc = crate::render::esc;
     let GOALS: &[(&str, &str)] = &[
-        ("contact_added_to_list", "Kontak masuk List"), ("list_removed", "Kontak keluar List"),
-        ("tag_applied", "Tag diterapkan"), ("tag_removed", "Tag dicabut"),
-        ("link_click", "Link diklik"), ("email_sequence_completed", "Sequence email selesai"),
-        ("woocommerce_order", "Order WooCommerce diterima"), ("edd_order", "Order EDD sukses"),
-        ("fluentcart_paid", "Order FluentCart dibayar"), ("surecart_order", "Order SureCart diterima"),
+        ("contact_added_to_list", "Kontak masuk List"),
+        ("list_removed", "Kontak keluar List"),
+        ("tag_applied", "Tag diterapkan"),
+        ("tag_removed", "Tag dicabut"),
+        ("link_click", "Link diklik"),
+        ("email_sequence_completed", "Sequence email selesai"),
+        ("woocommerce_order", "Order WooCommerce diterima"),
+        ("edd_order", "Order EDD sukses"),
+        ("fluentcart_paid", "Order FluentCart dibayar"),
+        ("surecart_order", "Order SureCart diterima"),
         ("edd_recurring", "Langganan EDD aktif"),
     ];
     let PARAMS: &[(&str, &str)] = &[
-        ("first_name", "First Name"), ("last_name", "Last Name"), ("email", "Email"),
-        ("city", "City"), ("state", "State"), ("country", "Country"), ("phone", "Phone"),
-        ("tags", "Tags"), ("lists", "Lists"), ("wp_role", "WP User Role"), ("status", "Status"),
-        ("last_email_sent", "Last Email Sent"), ("last_email_clicked", "Last Email Clicked"),
+        ("first_name", "First Name"),
+        ("last_name", "Last Name"),
+        ("email", "Email"),
+        ("city", "City"),
+        ("state", "State"),
+        ("country", "Country"),
+        ("phone", "Phone"),
+        ("tags", "Tags"),
+        ("lists", "Lists"),
+        ("wp_role", "WP User Role"),
+        ("status", "Status"),
+        ("last_email_sent", "Last Email Sent"),
+        ("last_email_clicked", "Last Email Clicked"),
         ("last_email_open", "Last Email Open"),
     ];
     let OPS: &[(&str, &str)] = &[
-        ("equals", "="), ("not_equals", "≠"), ("includes", "mengandung"),
-        ("not_includes", "tidak mengandung"), ("empty", "kosong"), ("not_empty", "tidak kosong"),
-        ("greater_than", ">" ), ("less_than", "<"),
+        ("equals", "="),
+        ("not_equals", "≠"),
+        ("includes", "mengandung"),
+        ("not_includes", "tidak mengandung"),
+        ("empty", "kosong"),
+        ("not_empty", "tidak kosong"),
+        ("greater_than", ">"),
+        ("less_than", "<"),
     ];
-    let opt = |items: &[(&str, &str)], cur: &str| items.iter().map(|(v, l)| format!(
-        "<option value='{v}'{on}>{l}</option>", v = v, on = if cur == *v { " selected" } else { "" }, l = esc(l))).collect::<String>();
+    let opt = |items: &[(&str, &str)], cur: &str| {
+        items
+            .iter()
+            .map(|(v, l)| {
+                format!(
+                    "<option value='{v}'{on}>{l}</option>",
+                    v = v,
+                    on = if cur == *v { " selected" } else { "" },
+                    l = esc(l)
+                )
+            })
+            .collect::<String>()
+    };
 
     let mut rows = String::new();
     for (i, st) in steps.iter().enumerate() {
         let sid = st["id"].as_i64().unwrap_or(0);
         let kind = st["kind"].as_str().unwrap_or("wait");
-        let cfg: serde_json::Value = st["cfg"].as_str()
-            .and_then(|x| serde_json::from_str(x).ok()).unwrap_or_default();
+        let cfg: serde_json::Value = st["cfg"]
+            .as_str()
+            .and_then(|x| serde_json::from_str(x).ok())
+            .unwrap_or_default();
         let g = |k: &str| cfg[k].as_str().unwrap_or("");
-        let goal_name = GOALS.iter().find(|(v, _)| *v == g("goal_type")).map(|(_, l)| *l).unwrap_or("Goal");
+        let goal_name = GOALS
+            .iter()
+            .find(|(v, _)| *v == g("goal_type"))
+            .map(|(_, l)| *l)
+            .unwrap_or("Goal");
         let label = match kind {
             "wait" => format!("Tunggu {}", esc(g("amount"))),
             "email" => format!("Kirim email: {}", esc(g("subject"))),
             "goal" => format!("Goal: {goal}", goal = esc(goal_name)),
-            "condition" => format!("Syarat: {} kondisi", cfg["rules"].as_array().map(|a| a.len()).unwrap_or(0)),
+            "condition" => format!(
+                "Syarat: {} kondisi",
+                cfg["rules"].as_array().map(|a| a.len()).unwrap_or(0)
+            ),
             _ => esc(kind),
         };
         let detail = match kind {
-            "wait" => format!("Tipe: {} · {}{}", esc(g("wait_type")), esc(g("amount")), esc(g("unit"))),
+            "wait" => format!(
+                "Tipe: {} · {}{}",
+                esc(g("wait_type")),
+                esc(g("amount")),
+                esc(g("unit"))
+            ),
             "email" => {
                 let c = cfg["campaign_id"].as_str().unwrap_or("");
-                if c.is_empty() { format!("Subject: {}", esc(g("subject"))) } else { format!("Campaign #{}", esc(c)) }
+                if c.is_empty() {
+                    format!("Subject: {}", esc(g("subject")))
+                } else {
+                    format!("Campaign #{}", esc(c))
+                }
             }
-            "goal" => format!("Benchmark: {} · langsung masuk: {}", esc(g("benchmark")), esc(g("direct_entry"))),
+            "goal" => format!(
+                "Benchmark: {} · langsung masuk: {}",
+                esc(g("benchmark")),
+                esc(g("direct_entry"))
+            ),
             "condition" => format!("Cocok: {} · cabang Ya/Tersedia", esc(g("match_mode"))),
             _ => String::new(),
         };
-        let camp_opts = campaigns.iter().map(|(id, t)| format!("<option value='{id}'{on}>{t}</option>",
-            id = id, on = if cfg["campaign_id"].as_str().unwrap_or("") == id.to_string() { " selected" } else { "" }, t = esc(t))).collect::<String>();
-        let tag_opts: String = tags.iter().map(|(tid, nm)| {
-            let sel = if g("tag") == tid.to_string() { " selected" } else { "" };
-            format!("<option value='{tid}'{sel}>{}</option>", esc(nm))
-        }).collect();
+        let camp_opts = campaigns
+            .iter()
+            .map(|(id, t)| {
+                format!(
+                    "<option value='{id}'{on}>{t}</option>",
+                    id = id,
+                    on = if cfg["campaign_id"].as_str().unwrap_or("") == id.to_string() {
+                        " selected"
+                    } else {
+                        ""
+                    },
+                    t = esc(t)
+                )
+            })
+            .collect::<String>();
+        let tag_opts: String = tags
+            .iter()
+            .map(|(tid, nm)| {
+                let sel = if g("tag") == tid.to_string() {
+                    " selected"
+                } else {
+                    ""
+                };
+                format!("<option value='{tid}'{sel}>{}</option>", esc(nm))
+            })
+            .collect();
         let fields = match kind {
             "wait" => {
                 let wt = g("wait_type");
@@ -872,36 +1102,104 @@ pub fn automation_steps_section(
             }
             _ => String::new(),
         };
-        let up = if i > 0 { "<button class=btn-sm type=submit name=act value=up>↑</button>".into() } else { String::new() };
-        let down = if i + 1 < steps.len() { "<button class=btn-sm type=submit name=act value=down>↓</button>".into() } else { String::new() };
-        rows.push_str(&format!("<div class=card><form method=post action='/admin/automation/step/edit'>\
-<input type=hidden name=csrf value='{csrf}'><input type=hidden name=sid value='{sid}'><h4>{no}. {label}</h4><div class=hint>{detail}</div>{fields}\
-<div class=actions><button class=btn type=submit name=act value=save>Simpan langkah</button> {up}{down}\
-<button class=btn-outline-danger type=submit name=act value=del>Hapus</button></div></form></div>",
-            no = i + 1, sid = sid, csrf = esc(csrf), label = label, detail = detail, fields = fields, up = up, down = down));
+        let up = if i > 0 {
+            "<button class=btn-sm type=submit name=act value=up>↑</button>".into()
+        } else {
+            String::new()
+        };
+        let down = if i + 1 < steps.len() {
+            "<button class=btn-sm type=submit name=act value=down>↓</button>".into()
+        } else {
+            String::new()
+        };
+        let ico = match kind {
+            "wait" => "⏱",
+            "email" => "✉",
+            "goal" => "✓",
+            "condition" => "◇",
+            _ => "•",
+        };
+        let branch = if kind == "condition" {
+            "<div class=flow-branch><span class=yes>Ya → lanjut</span><span class=no>Tidak → selesai</span></div>".to_string()
+        } else {
+            String::new()
+        };
+        rows.push_str(&format!("<div class=flow-node><div class=flow-ico {kind}>{ico}</div><div class=flow-body>\
+<form method=post action='/admin/automation/step/edit'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=sid value='{sid}'>\
+<div class=flow-title>{no}. {label}<small class=flow-step>Langkah {no}</small></div>\
+<div class=flow-detail>{detail}</div>{branch}\
+<div class=flow-fields>{fields}<div class=actions><button class=btn type=submit name=act value=save>Simpan langkah</button> {up}{down}\
+<button class=btn-outline-danger type=submit name=act value=del>Hapus</button></div></div></form></div></div>",
+            no = i + 1, sid = sid, csrf = esc(csrf), kind = kind, ico = ico, label = label, detail = detail, branch = branch, fields = fields, up = up, down = down));
     }
-    let kinds = [("wait","Tunggu"),("email","Kirim Email"),("goal","Goal / Benchmark"),("condition","Condition (Ya/Tidak)")];
-    let kind_opts = kinds.iter().map(|(v, l)| format!("<option value='{v}'>{l}</option>", v = v, l = l)).collect::<String>();
-    let empty = if steps.is_empty() { "<div class=empty>Belum ada langkah. Tambah langkah di bawah.</div>" } else { "" };
-    format!("<div class=sec-h><h3>Langkah Automation</h3><span class=muted>Trigger → Action/Email → Goal → Condition (Ya/Tidak)</span></div>{empty}{rows}\
-<div class=card><form method=post action='/admin/automation/step/add'>\
+    let kinds = [
+        ("wait", "Tunggu"),
+        ("email", "Kirim Email"),
+        ("goal", "Goal / Benchmark"),
+        ("condition", "Condition (Ya/Tidak)"),
+    ];
+    let kind_opts = kinds
+        .iter()
+        .map(|(v, l)| format!("<option value='{v}'>{l}</option>", v = v, l = l))
+        .collect::<String>();
+    let empty = if steps.is_empty() {
+        "<div class=empty>Belum ada langkah. Tambah langkah di bawah.</div>"
+    } else {
+        ""
+    };
+    format!("<div class=sec-h><h3>Alur Automation</h3><span class=muted>Trigger → langkah berurutan → cabang Ya/Tidak</span></div>\
+<div class=flow-trigger><div class=flow-ico>⚡</div><div><b>Mulai saat kontak memenuhi pemicu</b><div class=flow-detail>Trigger: Tag diterapkan / saat kontak masuk ke automation</div></div></div>\
+<div class=flow>{empty}{rows}</div>\
+<div class=flow-add><form method=post action='/admin/automation/step/add'>\
 <input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
-<div class=formrow><label>Jenis langkah</label><select name=kind>{kind}</select></div>\
+<div class=formrow><label>Tambah langkah</label><select name=kind>{kind}</select></div>\
 <div class=actions><button class=btn type=submit>+ Tambah langkah</button></div></form></div>",
         empty = empty, rows = rows, csrf = esc(csrf), aid = automation_id, kind = kind_opts)
 }
 
 /// Kontrol eksekusi: daftarkan kontak, jalankan tick, lihat log.
-pub fn automation_run_section(aid: i64, enrollments: &[serde_json::Value], runs: &[serde_json::Value], csrf: &str) -> String {
+pub fn automation_run_section(
+    aid: i64,
+    enrollments: &[serde_json::Value],
+    runs: &[serde_json::Value],
+    csrf: &str,
+) -> String {
     let esc = crate::render::esc;
-    fn jval<'a>(v: &'a serde_json::Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
-    let en_rows: String = if enrollments.is_empty() { "<div class=empty>Belum ada kontak terdaftar.</div>".into() } else {
-        enrollments.iter().map(|e| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            esc(jval(e,"email")), esc(jval(e,"status")), e["step_idx"].as_i64().unwrap_or(0), esc(jval(e,"next_run_at")))).collect()
+    fn jval<'a>(v: &'a serde_json::Value, k: &str) -> &'a str {
+        v[k].as_str().unwrap_or("")
+    }
+    let en_rows: String = if enrollments.is_empty() {
+        "<div class=empty>Belum ada kontak terdaftar.</div>".into()
+    } else {
+        enrollments
+            .iter()
+            .map(|e| {
+                format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    esc(jval(e, "email")),
+                    esc(jval(e, "status")),
+                    e["step_idx"].as_i64().unwrap_or(0),
+                    esc(jval(e, "next_run_at"))
+                )
+            })
+            .collect()
     };
-    let run_rows: String = if runs.is_empty() { "<div class=empty>Belum ada eksekusi.</div>".into() } else {
-        runs.iter().map(|r| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            esc(jval(r,"created_at")), esc(jval(r,"email")), esc(jval(r,"kind")), esc(jval(r,"result")), esc(jval(r,"detail")))).collect()
+    let run_rows: String = if runs.is_empty() {
+        "<div class=empty>Belum ada eksekusi.</div>".into()
+    } else {
+        runs.iter()
+            .map(|r| {
+                format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    esc(jval(r, "created_at")),
+                    esc(jval(r, "email")),
+                    esc(jval(r, "kind")),
+                    esc(jval(r, "result")),
+                    esc(jval(r, "detail"))
+                )
+            })
+            .collect()
     };
     format!("<div class=sec-h><h3>Eksekusi Automation</h3><span class=muted>Daftar kontak → Jalankan tick → Lihat log</span></div>\
 <div class=formcard><form method=post action='/admin/automation/enroll'>\
@@ -916,11 +1214,20 @@ pub fn automation_run_section(aid: i64, enrollments: &[serde_json::Value], runs:
 }
 
 /// Halaman konfigurasi SMTP (diisi sekali saat deploy, disimpan di DB).
-pub fn smtp_page(cfg: Option<&serde_json::Value>, ready: bool, msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn smtp_page(
+    cfg: Option<&serde_json::Value>,
+    ready: bool,
+    msg: Option<&str>,
+    email: &str,
+    csrf: &str,
+) -> String {
     let g = |k: &str| cfg.and_then(|v| v[k].as_str()).unwrap_or("");
     let port = cfg.and_then(|v| v["port"].as_i64()).unwrap_or(587);
     let secure = cfg.and_then(|v| v["secure"].as_i64()).unwrap_or(0) == 1;
-    let mode = cfg.and_then(|v| v["mode"].as_str()).unwrap_or("smtp").to_string();
+    let mode = cfg
+        .and_then(|v| v["mode"].as_str())
+        .unwrap_or("smtp")
+        .to_string();
     let status = if ready {
         "<div class='alert ok'>SMTP aktif. Kirim email lewat halaman Campaign → Kirim Uji.</div>"
     } else {

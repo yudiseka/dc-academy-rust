@@ -163,6 +163,27 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 .btn-sm:hover{background:#e2e7ee}
 .btn-sm.danger{background:#fff3f2;color:#c0392b;border-color:#e2b8b3}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
+/* Automation flow (FluentCRM-style) */
+.flow{position:relative;margin:6px 0 18px;padding-left:2px}
+.flow-node{position:relative;display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;box-shadow:var(--shadow);margin:0 0 0 26px}
+.flow-node:before{content:'';position:absolute;left:-26px;top:28px;width:10px;height:10px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 2px var(--accent-dark)}
+.flow-node:after{content:'';position:absolute;left:-21px;top:44px;bottom:-20px;width:2px;background:var(--line)}
+.flow-node:last-child:after{display:none}
+.flow-ico{flex:0 0 44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;color:#fff}
+.flow-ico.wait{background:#64748b}.flow-ico.email{background:var(--info)}.flow-ico.goal{background:var(--ok)}.flow-ico.condition{background:var(--warn)}
+.flow-body{flex:1;min-width:0}
+.flow-title{font-weight:800;font-size:16px;margin:0}
+.flow-title small.flow-step{display:block;font-weight:600;color:var(--muted);font-size:12px;margin-top:2px}
+.flow-detail{color:var(--muted);font-size:13px;margin:4px 0 0}
+.flow-fields{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.flow-branch{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.flow-branch span{font-size:12px;font-weight:800;padding:4px 12px;border-radius:20px}
+.flow-branch .yes{background:var(--ok-bg);color:var(--ok)}.flow-branch .no{background:#f2f4f7;color:var(--muted)}
+.flow-trigger{display:flex;gap:12px;align-items:center;background:linear-gradient(90deg,#fff8e3,#fff);border:1px dashed var(--accent-dark);border-radius:var(--radius);padding:12px 18px;margin-bottom:16px}
+.flow-trigger .flow-ico{background:var(--accent-dark);color:#fff}
+.flow-trigger b{font-size:15px}
+.flow-add{display:flex;justify-content:center;margin-top:4px}
+@media(max-width:520px){.flow-node{margin-left:18px}.flow-node:before{left:-18px}.flow-node:after{left:-13px}.flow-ico{flex-basis:36px;height:36px;font-size:18px}}
 .actions a,.actions form{margin:0}
 .inline-form{display:inline}
 .status-dot{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;white-space:nowrap}
