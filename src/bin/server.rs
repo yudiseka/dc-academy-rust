@@ -2300,7 +2300,8 @@ async fn admin_smtp_save(
     let get = |k: &str| f.get(k).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
     let port = get("port").parse::<i64>().unwrap_or(587).clamp(1, 65535);
     let secure = if get("secure") == "1" { 1 } else { 0 };
-    match s.db.smtp_put(&get("host"), port, &get("user"), &get("pass"), &get("from"), secure).await {
+    let mode = if get("mode") == "api" { "api" } else { "smtp" };
+    match s.db.smtp_put(&get("host"), port, &get("user"), &get("pass"), &get("from"), secure, mode).await {
         Ok(_) => redirect_to("/admin/smtp?msg=konfigurasi%20tersimpan"),
         Err(e) => redirect_to(&format!("/admin/smtp?msg={}", urlencode(&e))),
     }

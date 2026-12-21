@@ -721,22 +721,19 @@ impl Db {
 
     pub async fn smtp_get(&self) -> Option<Value> {
         let mut conn = self.pool.get_conn().await.ok()?;
-        let q = "SELECT host,port,user_name,pass_secret,from_addr,secure,updated_at FROM dc_smtp_config WHERE id=1";
+        let q = "SELECT host,port,user_name,pass_secret,from_addr,secure,updated_at,COALESCE(mode,'smtp') FROM dc_smtp_config WHERE id=1";
         conn.query_first(q).await.ok()?.map(|r: mysql_async::Row| {
             serde_json::json!({
                 "host": s(&r,0), "port": i64v(&r,1), "user": s(&r,2), "pass": s(&r,3),
-                "from": s(&r,4), "secure": i64v(&r,5), "updated_at": s(&r,6),
+                "from": s(&r,4), "secure": i64v(&r,5), "updated_at": s(&r,6), "mode": s(&r,7),
             })
         })
     }
-    pub async fn smtp_put(&self, host: &str, port: i64, user: &str, pass: &str, from: &str, secure: i64) -> Result<(), String> {
+    pub async fn smtp_put(&self, host: &str, port: i64, user: &str, pass: &str, from: &str, secure: i64, mode: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
-        let sql = if pass.is_empty() {
-            format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure) VALUES(1,'{h}',{p},'{u}','','{f}',{se}) ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',from_addr='{f}',secure={se}", h=e(host), p=port, u=e(user), f=e(from), se=secure)
-        } else {
-            format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure) VALUES(1,'{h}',{p},'{u}','{pa}','{f}',{se}) ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',pass_secret='{pa}',from_addr='{f}',secure={se}", h=e(host), p=port, u=e(user), pa=e(pass), f=e(from), se=secure)
-        };
+        let pass_sql = if pass.is_empty() { "pass_secret".to_string() } else { format!("'{}'", e(pass)) };
+        let sql = format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure,mode) VALUES(1,'{h}',{p},'{u}',{pa},'{f}',{se},'{m}') ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',pass_secret={pa},from_addr='{f}',secure={se},mode='{m}'", h=e(host), p=port, u=e(user), pa=pass_sql, f=e(from), se=secure, m=e(mode));
         conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
     }
 
