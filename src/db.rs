@@ -71,6 +71,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_automation_steps (id BIGINT PRIMARY KEY, automation_id BIGINT NOT NULL, urut INT NOT NULL DEFAULT 0, kind VARCHAR(32) NOT NULL, cfg VARCHAR(4096) NOT NULL DEFAULT '{}', KEY idx_auto (automation_id, urut)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_smtp_config (id TINYINT PRIMARY KEY, host VARCHAR(255) NOT NULL DEFAULT '', port INT NOT NULL DEFAULT 587, user_name VARCHAR(255) NOT NULL DEFAULT '', pass_secret VARCHAR(512) NOT NULL DEFAULT '', from_addr VARCHAR(255) NOT NULL DEFAULT '', secure TINYINT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS dc_campaign_sends (id BIGINT AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '', sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(campaign_id), INDEX(sent_at))",
             "CREATE TABLE IF NOT EXISTS dc_crm_automations (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, trigger_name VARCHAR(64) NOT NULL DEFAULT 'fluentcrm_contact_added_to_tags', status VARCHAR(32) NOT NULL DEFAULT 'draft', conditions VARCHAR(2048) NOT NULL DEFAULT '', settings VARCHAR(2048) NOT NULL DEFAULT '', subscribers_count INT NOT NULL DEFAULT 0, description VARCHAR(2048) NOT NULL DEFAULT '', source_tag_ids VARCHAR(512) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -686,6 +687,34 @@ impl Db {
     pub async fn crm_automation_del(&self, id: i64) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn automation_steps(&self, automation_id: i64) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let q = format!("SELECT id,urut,kind,cfg FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id", automation_id);
+        match conn.query(q).await {
+            Ok(rows) => rows.into_iter().map(|r: mysql_async::Row| serde_json::json!({
+                "id": i64v(&r,0), "urut": i64v(&r,1), "kind": s(&r,2), "cfg": s(&r,3),
+            })).collect(),
+            Err(_) => vec![],
+        }
+    }
+    pub async fn automation_steps_replace(&self, automation_id: i64, steps: &[Value]) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let mut next: i64 = conn.query_first("SELECT COALESCE(MAX(id),0)+1 FROM dc_crm_automation_steps").await.ok().flatten().unwrap_or(1);
+        // Pertahankan id lama supaya form edit/reorder tidak kehilangan target.
+        let existing: Vec<i64> = conn.query(format!("SELECT id FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id", automation_id))
+            .await.ok().map(|rs| rs.into_iter().map(|r: mysql_async::Row| i64v(&r,0)).filter(|x| *x > 0).collect()).unwrap_or_default();
+        conn.exec_drop(format!("DELETE FROM dc_crm_automation_steps WHERE automation_id={}", automation_id), ()).await.map_err(|e| e.to_string())?;
+        for (i, st) in steps.iter().enumerate() {
+            let kind = st["kind"].as_str().unwrap_or("wait");
+            let cfg = st["cfg"].as_str().map(|x| x.to_string()).unwrap_or_else(|| st["cfg"].to_string());
+            let e = Self::esc_sql;
+            let id = st["id"].as_i64().or_else(|| existing.get(i).copied()).unwrap_or_else(|| { let v = next; next += 1; v });
+            conn.exec_drop(format!("INSERT INTO dc_crm_automation_steps(id,automation_id,urut,kind,cfg) VALUES({},{},{},'{}','{}')",
+                id, automation_id, i, e(kind), e(&cfg)), ()).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub async fn smtp_get(&self) -> Option<Value> {

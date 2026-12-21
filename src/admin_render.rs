@@ -698,7 +698,7 @@ pub fn automation_page(rows: &[serde_json::Value], msg: Option<&str>, email: &st
     shell_admin("Admin — Automation", &body, email)
 }
 
-pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], msg: Option<&str>, email: &str, csrf: &str) -> String {
+pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], tag_map: &[(i64, i64)], steps: &[serde_json::Value], campaigns: &[(i64, String)], msg: Option<&str>, email: &str, csrf: &str) -> String {
     let g = |k: &str| r.and_then(|v| v[k].as_str()).unwrap_or("");
     let id = r.and_then(|v| v["id"].as_i64()).unwrap_or(0);
     let st = g("status");
@@ -732,17 +732,86 @@ pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], ta
 <label>Abaiarkan status kontak<select name=force>{fno}{fyes}</select></label></div>\
 <label>Deskripsi<textarea name=description rows=3>{desc}</textarea></label>\
 <div class=actions><button class=btn type=submit>Simpan</button> <a class=ghost href='/admin/automation'>Batal</a></div>\
-</form></div>",
+</form></div>{steps_section}",
         sub = crate::design::admin_subnav("automation"), note = note(msg), id = id, csrf = esc(csrf),
         title = esc(g("title")), so = opt("draft", "Draft"), po = opt("published", "Published"), ao = opt("archived", "Archived"),
         tr = "<option value='fluentcrm_contact_added_to_tags'>Tag Applied — kontak masuk ke tag</option>",
         tag_opts = tag_opts, any = selopt("any", "Salah satu tag (any)", any), all = selopt("all", "Semua tag (all)", any),
         rno = selopt("no", "Sekali", run), ryes = selopt("yes", "Setiap kali", run),
         fno = selopt("no", "Tidak", force), fyes = selopt("yes", "Ya", force),
-        desc = esc_textarea(g("description")));
+        desc = esc_textarea(g("description")), steps_section = automation_steps_section(id, steps, tags, campaigns, csrf));
     shell_admin("Admin — Edit Automation", &body, email)
 }
 
+
+
+/// Bagian langkah automation (konsep FluentCRM: trigger → wait → email → goal/condition).
+pub fn automation_steps_section(
+    automation_id: i64, steps: &[serde_json::Value], tags: &[(i64, String)],
+    campaigns: &[(i64, String)], csrf: &str,
+) -> String {
+    let esc = crate::render::esc;
+    let mut rows = String::new();
+    for (i, st) in steps.iter().enumerate() {
+        let sid = st["id"].as_i64().unwrap_or(0);
+        let kind = st["kind"].as_str().unwrap_or("wait");
+        let cfg: serde_json::Value = st["cfg"].as_str()
+            .and_then(|x| serde_json::from_str(x).ok()).unwrap_or_default();
+        let g = |k: &str| cfg[k].as_str().unwrap_or("");
+        let label = match kind {
+            "wait" => format!("Tunggu {} {}", esc(g("amount")), esc(g("unit"))),
+            "email" => format!("Kirim email: {}", esc(g("subject"))),
+            "goal" => format!("Goal: tag {}", esc(g("tag"))),
+            "condition" => format!("Syarat: tag {} ({})", esc(g("tag")), esc(g("mode"))),
+            _ => esc(kind),
+        };
+        let detail = match kind {
+            "wait" => format!("Jeda {} {}", esc(g("amount")), esc(g("unit"))),
+            "email" => {
+                let c = cfg["campaign_id"].as_str().unwrap_or("");
+                if c.is_empty() { format!("Subject: {}", esc(g("subject"))) }
+                else { format!("Campaign #{}", esc(c)) }
+            }
+            "goal" => format!("Hentikan langkah jika kontak masuk tag `{}`", esc(g("tag"))),
+            "condition" => format!("Lanjutkan jika kontak punya tag `{}` (mode {})", esc(g("tag")), esc(g("mode"))),
+            _ => String::new(),
+        };
+        let tag_opts: String = tags.iter().map(|(id, n)| format!("<option value='{id}'{on}>{n}</option>",
+            id = id, on = if g("tag") == id.to_string() { " selected" } else { "" }, n = esc(n))).collect();
+        let camp_opts: String = campaigns.iter().map(|(id, t)| format!("<option value='{id}'{on}>{t}</option>",
+            id = id, on = if cfg["campaign_id"].as_str().unwrap_or("") == id.to_string() { " selected" } else { "" }, t = esc(t))).collect();
+        let unit_opts = |cur: &str| ["menit", "jam", "hari"].iter().map(|u| format!("<option value='{u}'{on}>{u}</option>",
+            u = u, on = if g("unit") == *u { " selected" } else { "" })).collect::<String>();
+        let fields = match kind {
+            "wait" => format!("<div class=formrow><label>Jumlah</label><input name=f_amount type=number min=1 value='{}'></div>\
+<div class=formrow><label>Unit</label><select name=f_unit>{}</select></div>", esc(g("amount")), unit_opts(g("unit"))),
+            "email" => format!("<div class=formrow><label>Gunakan campaign (opsional)</label><select name=f_campaign_id><option value=''>— tulis sendiri —</option>{camp}</select></div>\
+<div class=formrow><label>Subject</label><input name=f_subject value='{sub}'></div>\
+<div class=formrow><label>Pre-header</label><input name=f_preheader value='{pre}'></div>\
+<div class=formrow><label>Isi email</label><textarea name=f_body rows=5>{body}</textarea></div>",
+                camp = camp_opts, sub = esc(g("subject")), pre = esc(g("preheader")), body = esc(g("body"))),
+            "goal" | "condition" => format!("<div class=formrow><label>Tag</label><select name=f_tag>{tag}</select></div>\
+<div class=formrow><label>Mode</label><select name=f_mode><option value='any'{a}>any</option><option value='all'{b}>all</option></select></div>",
+                tag = tag_opts, a = if g("mode") == "all" { "" } else { " selected" }, b = if g("mode") == "all" { " selected" } else { "" }),
+            _ => String::new(),
+        };
+        let up = if i > 0 { format!("<button class=btn-sm type=submit name=act value=up>↑</button>") } else { String::new() };
+        let down = if i + 1 < steps.len() { format!("<button class=btn-sm type=submit name=act value=down>↓</button>") } else { String::new() };
+        rows.push_str(&format!("<div class=card><form method=post action='/admin/automation/step/edit'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=sid value='{sid}'><h4>{no}. {label}</h4><div class=hint>{detail}</div>{fields}\
+<div class=actions><button class=btn type=submit name=act value=save>Simpan langkah</button> {up}{down}\
+<button class=btn-outline-danger type=submit name=act value=del>Hapus</button></div></form></div>",
+            no = i + 1, sid = sid, csrf = esc(csrf), label = label, detail = detail, fields = fields, up = up, down = down));
+    }
+    let kind_opts = ["wait", "email", "goal", "condition"].iter().map(|k| format!("<option value='{k}'>{k}</option>", k = k)).collect::<String>();
+    let empty = if steps.is_empty() { "<div class=empty>Belum ada langkah. Tambah langkah di bawah.</div>" } else { "" };
+    format!("<div class=sec-h><h3>Langkah Automation</h3><span class=muted>Trigger → Tunggu → Email → Goal/Syarat</span></div>{empty}{rows}\
+<div class=card><form method=post action='/admin/automation/step/add'>\
+<input type=hidden name=csrf value='{csrf}'><input type=hidden name=automation_id value='{aid}'>\
+<div class=formrow><label>Jenis langkah</label><select name=kind>{kind}</select></div>\
+<div class=actions><button class=btn type=submit>+ Tambah langkah</button></div></form></div>",
+        empty = empty, rows = rows, csrf = esc(csrf), aid = automation_id, kind = kind_opts)
+}
 
 /// Halaman konfigurasi SMTP (diisi sekali saat deploy, disimpan di DB).
 pub fn smtp_page(cfg: Option<&serde_json::Value>, ready: bool, msg: Option<&str>, email: &str, csrf: &str) -> String {

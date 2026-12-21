@@ -2001,8 +2001,71 @@ async fn admin_automation_edit(
         }
         m
     };
+    let steps = s.db.automation_steps(id).await;
+    let campaigns: Vec<(i64, String)> = s.db.crm_campaigns().await.iter().map(|c| (
+        c["id"].as_i64().unwrap_or(0), c["title"].as_str().unwrap_or("").to_string())).collect();
     let msg = q.get("msg").map(|x| x.as_str());
-    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+    Html(dc_academy_rust::admin_render::automation_edit(row.as_ref(), &tags, &tag_map, &steps, &campaigns, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+
+async fn admin_automation_step_add(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let csrf = csrf_of(&headers);
+    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    }
+    let aid = f.get("automation_id").and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let kind = f.get("kind").map(|x| x.as_str()).filter(|x| ["wait", "email", "goal", "condition"].contains(x)).unwrap_or("wait");
+    let cfg = match kind {
+        "wait" => serde_json::json!({"amount": "1", "unit": "hari"}),
+        "email" => serde_json::json!({"campaign_id": "", "subject": "", "preheader": "", "body": ""}),
+        _ => serde_json::json!({"tag": "", "mode": "any"}),
+    };
+    let mut steps = s.db.automation_steps(aid).await;
+    steps.push(serde_json::json!({"kind": kind, "cfg": cfg.to_string()}));
+    match s.db.automation_steps_replace(aid, &steps).await {
+        Ok(_) => redirect_to(&format!("/admin/automation/edit?id={aid}")),
+        Err(e) => redirect_to(&format!("/admin/automation/edit?id={aid}&msg={}", urlencode(&e))),
+    }
+}
+async fn admin_automation_step_edit(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let csrf = csrf_of(&headers);
+    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    }
+    let get = |k: &str| f.get(k).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
+    let sid = get("sid").parse::<i64>().unwrap_or(0);
+    let act = get("act");
+    // cari automation_id dari langkah
+    let mut aid = 0i64;
+    let mut steps: Vec<serde_json::Value> = vec![];
+    for row in s.db.crm_automations().await {
+        let st = s.db.automation_steps(row["id"].as_i64().unwrap_or(0)).await;
+        if st.iter().any(|x| x["id"].as_i64() == Some(sid)) {
+            aid = row["id"].as_i64().unwrap_or(0); steps = st; break;
+        }
+    }
+    if let Some(pos) = steps.iter().position(|x| x["id"].as_i64() == Some(sid)) {
+        if act == "del" { steps.remove(pos); }
+        else {
+            let kind = steps[pos]["kind"].as_str().unwrap_or("wait").to_string();
+            let cfg = match kind.as_str() {
+                "wait" => serde_json::json!({"amount": get("f_amount"), "unit": get("f_unit")}),
+                "email" => serde_json::json!({"campaign_id": get("f_campaign_id"), "subject": get("f_subject"), "preheader": get("f_preheader"), "body": get("f_body")}),
+                _ => serde_json::json!({"tag": get("f_tag"), "mode": get("f_mode")}),
+            };
+            steps[pos]["cfg"] = serde_json::Value::String(cfg.to_string());
+            if act == "up" && pos > 0 { steps.swap(pos, pos - 1); }
+            if act == "down" && pos + 1 < steps.len() { steps.swap(pos, pos + 1); }
+        }
+        let _ = s.db.automation_steps_replace(aid, &steps).await;
+    }
+    redirect_to(&format!("/admin/automation/edit?id={aid}"))
 }
 
 async fn admin_automation_save(
@@ -2169,6 +2232,8 @@ async fn admin_campaign_send_segment(
         .route("/admin/campaign/delete", post(admin_campaign_delete))
         .route("/admin/automation", get(admin_automation))
         .route("/admin/automation/edit", get(admin_automation_edit))
+        .route("/admin/automation/step/add", post(admin_automation_step_add))
+        .route("/admin/automation/step/edit", post(admin_automation_step_edit))
         .route("/admin/automation/save", post(admin_automation_save))
         .route("/admin/automation/delete", post(admin_automation_delete))
         .route("/admin/crm/contact", get(admin_crm_contact_edit).post(admin_crm_contact))
