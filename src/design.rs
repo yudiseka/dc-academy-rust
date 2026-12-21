@@ -196,6 +196,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 @media(max-width:520px){.flow-node{margin-left:18px}.flow-node:before{left:-18px}.flow-node:after{left:-13px}.flow-ico{flex-basis:36px;height:36px;font-size:18px}}
 .actions a,.actions form{margin:0}
 .inline-form{display:inline}
+.sel-sm{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;background:#fff;color:var(--ink)}
 .status-dot{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;white-space:nowrap}
 .status-dot.on{color:var(--ok)}
 .status-dot.off{color:var(--muted)}

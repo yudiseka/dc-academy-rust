@@ -189,7 +189,7 @@ async fn main() {
             .await
             .expect("progress_put");
         for s in &p.enroll {
-            db.assign_add(&p.email, s).await.expect("enroll");
+            db.assign_add(&p.email, s, None).await.expect("enroll");
         }
     }
     println!(

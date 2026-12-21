@@ -176,26 +176,51 @@ pub fn assign_page(slug: &str, users: &[serde_json::Value], assigned: &[String])
 pub fn access_page(
     email: &str,
     courses: &[Course],
-    assigned: &[String],
+    assigned: &[(String, String, Option<i16>, Option<String>, bool)],
     admin_email: &str,
 ) -> String {
+    let dur_opts = |sel: &Option<i16>| -> String {
+        [("1","1 bulan"),("3","3 bulan"),("6","6 bulan"),("12","12 bulan"),("0","Lifetime")]
+            .iter().map(|(v,l)| {
+                let sv = v.parse::<i16>().unwrap();
+                let chosen = match sel { Some(m) if *m > 0 => *m == sv, Some(_) => sv == 0, None => sv == 0 };
+                let a = if chosen { " selected" } else { "" };
+                format!("<option value='{v}'{a}>{l}</option>")
+            }).collect()
+    };
     let rows: String = courses.iter().map(|c| {
-        let on = assigned.iter().any(|x| x == &c.slug);
-        let (act, cls, label) = if on {
-            ("del", "btn-outline-danger", "Hapus akses")
+        let row = assigned.iter().find(|x| x.1 == c.slug);
+        let (act, cls, label) = if row.is_some() {
+            ("upd", "btn", "Simpan akses")
         } else {
             ("add", "btn", "Tambah akses")
         };
-        let st = if on {
-            "<span class='status-dot on'>● Aktif</span>"
-        } else {
-            "<span class='status-dot off'>○ Tidak ada akses</span>"
+        let (st, berlaku, sel) = match row {
+            Some((_,_,m,exp,active)) => {
+                let sel = *m;
+                let exp = exp.clone().unwrap_or_default();
+                if exp.is_empty() {
+                    ("<span class='status-dot on'>● Lifetime</span>", "Seumur hidup".to_string(), sel)
+                } else if *active {
+                    ("<span class='status-dot on'>● Aktif</span>", exp, sel)
+                } else {
+                    ("<span class='status-dot off'>● Kedaluwarsa</span>", exp, sel)
+                }
+            },
+            None => ("<span class='status-dot off'>○ Tidak ada akses</span>", "-".to_string(), None),
         };
-        format!("<tr><td>{title}</td><td class=sub>{slug}</td><td>{st}</td>\
+        let hapus = if row.is_some() {
+            format!("<form class=inline-form method=post action='/admin/access'>\
+<input type=hidden name=email value='{email}'><input type=hidden name=slug value='{slug}'><input type=hidden name=act value='del'>\
+<button class='btn-outline-danger' type=submit>Hapus</button></form>", email = esc(email), slug = esc(&c.slug))
+        } else { String::new() };
+        format!("<tr><td>{title}</td><td class=sub>{slug}</td><td>{st}</td><td class=sub>{berlaku}</td>\
 <td><form class=inline-form method=post action='/admin/access'>\
 <input type=hidden name=email value='{email}'><input type=hidden name=slug value='{slug}'><input type=hidden name=act value='{act}'>\
-<button class='{cls}' type=submit>{label}</button></form></td></tr>",
-            title = esc(&c.title), slug = esc(&c.slug), st = st, email = esc(email), act = act, cls = cls, label = label)
+<select name=duration class=sel-sm>{opts}</select>\
+<button class='{cls}' type=submit>{label}</button></form> {hapus}</td></tr>",
+            title = esc(&c.title), slug = esc(&c.slug), st = st, berlaku = esc(&berlaku),
+            email = esc(email), act = act, cls = cls, label = label, opts = dur_opts(&sel), hapus = hapus)
     }).collect();
     let user_opts: String = courses
         .iter()
@@ -211,11 +236,12 @@ pub fn access_page(
         "{sub}\
 <div class=sec><div class=sec-h><h2>Akses Course — {email}</h2><span class=see><a href='/admin/users'>← User</a></span></div>\
 <div class=table-wrap><table class=tbl><thead>\
-<tr><th>Course</th><th>Slug</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>\
+<tr><th>Course</th><th>Slug</th><th>Status</th><th>Berlaku s/d</th><th>Aksi</th></tr></thead><tbody>{rows}</tbody></table></div></div>\
 <div class=sec><div class=sec-h><h2>Tambah akses cepat</h2></div>\
 <div class=formcard><form method=post action='/admin/access'>\
 <input type=hidden name=email value='{email}'><input type=hidden name=act value='add'>\
-<div class=formrow><label>Course<select name=slug>{opts}</select></label></div>\
+<div class=formrow><label>Course<select name=slug>{opts}</select></label>\
+<label>Durasi<select name=duration><option value=1>1 bulan</option><option value=3>3 bulan</option><option value=6>6 bulan</option><option value=12>12 bulan</option><option value=0 selected>Lifetime</option></select></label></div>\
 <div class=actions><button class='btn' type=submit>Tambah akses</button></div></form></div></div>",
         sub = crate::design::admin_subnav("access"), email = esc(email), rows = rows, opts = user_opts
     );

@@ -89,7 +89,7 @@ async fn courses(State(s): State<AppState>, headers: HeaderMap) -> Html<String> 
     let role = s.auth.role_of(&headers).await.unwrap_or_default();
     let is_internal = role.eq_ignore_ascii_case("internal");
     let assigned: Vec<String> = if email != "guest" && !is_admin {
-        s.db.assign_list()
+        s.db.assign_list_active()
             .await
             .into_iter()
             .filter(|(e, _)| e.eq_ignore_ascii_case(&email))
@@ -1176,7 +1176,7 @@ async fn admin_assign_save(
         s.db.assign_del(e, &slug).await.ok();
     }
     for e in &wanted {
-        s.db.assign_add(e, &slug).await.ok();
+        s.db.assign_add(e, &slug, None).await.ok();
     }
     (
         StatusCode::SEE_OTHER,
@@ -1358,7 +1358,7 @@ async fn progress_json(
         None => return redirect_to("/login"),
     };
     let assigned: Vec<String> =
-        s.db.assign_list()
+        s.db.assign_list_active()
             .await
             .into_iter()
             .filter(|(e, _)| e == &email)
@@ -1530,13 +1530,10 @@ async fn admin_access(
     if email.is_empty() {
         return redirect_to("/admin/users");
     }
-    let assigned: Vec<String> =
-        s.db.assign_list()
-            .await
+    let assigned = s.db.assign_detail_all().await
             .into_iter()
-            .filter(|(e, _)| e == &email)
-            .map(|(_, sl)| sl)
-            .collect();
+            .filter(|(e, _, _, _, _)| e == &email)
+            .collect::<Vec<_>>();
     let courses: Vec<dc_academy_rust::course::Course> = s.catalog.read().await.courses.clone();
     Html(dc_academy_rust::admin_render::access_page(
         &email,
@@ -1558,13 +1555,14 @@ async fn admin_access_save(
     let email = f.get("email").cloned().unwrap_or_default().to_lowercase();
     let slug = f.get("slug").cloned().unwrap_or_default();
     let act = f.get("act").cloned().unwrap_or_default();
+    let duration = f.get("duration").and_then(|d| d.parse::<i16>().ok()).filter(|m| [1,3,6,12].contains(m));
     if email.is_empty() || slug.is_empty() {
         return redirect_to("/admin/users");
     }
     let res = if act == "del" {
         s.db.assign_del(&email, &slug).await
     } else {
-        s.db.assign_add(&email, &slug).await
+        s.db.assign_add(&email, &slug, duration).await
     };
     let msg = if res.is_ok() {
         "akses%20berhasil%20diubah"

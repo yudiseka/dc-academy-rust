@@ -62,7 +62,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_courses (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', active TINYINT(1) NOT NULL DEFAULT 1, audience VARCHAR(16) NOT NULL DEFAULT 'Academy', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             // Migrasi audience: ALTER dijalankan terpisah via SQL (MySQL 8 tidak
             // mendukung ADD COLUMN IF NOT EXISTS). Kolom sudah ada di DB dev.
-            "CREATE TABLE IF NOT EXISTS dc_user_courses (email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (email, course_slug), FOREIGN KEY (email) REFERENCES dc_users(email) ON DELETE CASCADE, FOREIGN KEY (course_slug) REFERENCES dc_courses(slug) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_user_courses (email VARCHAR(255) NOT NULL, course_slug VARCHAR(255) NOT NULL, assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, duration_months SMALLINT NULL, expires_at DATETIME NULL, PRIMARY KEY (email, course_slug), FOREIGN KEY (email) REFERENCES dc_users(email) ON DELETE CASCADE, FOREIGN KEY (course_slug) REFERENCES dc_courses(slug) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_deleted (slug VARCHAR(255) PRIMARY KEY, deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_leads (id BIGINT AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL, email VARCHAR(255) NOT NULL, phone VARCHAR(32) NOT NULL DEFAULT '', product_sku VARCHAR(64) NOT NULL, source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contacts (email VARCHAR(255) PRIMARY KEY, name VARCHAR(255) NOT NULL DEFAULT '', phone VARCHAR(32) NOT NULL DEFAULT '', source VARCHAR(64) NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -390,21 +390,42 @@ impl Db {
             Err(_) => return vec![],
         };
         match conn
-            .query("SELECT email,course_slug FROM dc_user_courses ORDER BY email,course_slug")
+            .query("SELECT email,course_slug,duration_months,expires_at FROM dc_user_courses ORDER BY email,course_slug")
             .await
         {
             Ok(rows) => rows.iter().map(|r| (s(r, 0), s(r, 1))).collect(),
             Err(_) => vec![],
         }
     }
-    pub async fn assign_add(&self, email: &str, slug: &str) -> Result<(), String> {
+    /// Detail assignment: (email, slug, duration_months, expires_at, masih_aktif).
+    pub async fn assign_detail_all(&self) -> Vec<(String, String, Option<i16>, Option<String>, bool)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email,course_slug,duration_months,DATE_FORMAT(expires_at,'%Y-%m-%d %H:%i:%s'),(expires_at IS NULL OR expires_at > NOW()) FROM dc_user_courses ORDER BY email,course_slug").await {
+            Ok(rows) => rows.iter().map(|r| (s(r,0), s(r,1),
+                r.get_opt::<i16,_>(2).and_then(|v| v.ok()),
+                r.get_opt::<String,_>(3).and_then(|v| v.ok()),
+                r.get_opt::<i64,_>(4).and_then(|v| v.ok()).unwrap_or(0) == 1)).collect(),
+            Err(_) => vec![],
+        }
+    }
+    /// duration_months: None/0 = lifetime; else 1/3/6/12.
+    pub async fn assign_add(&self, email: &str, slug: &str, duration_months: Option<i16>) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let months = duration_months.unwrap_or(0);
         conn.exec_drop(
-            "INSERT IGNORE INTO dc_user_courses(email,course_slug) VALUES(?,?)",
-            (email.to_lowercase(), slug),
+            "INSERT INTO dc_user_courses(email,course_slug,duration_months,expires_at) VALUES(?,?,?,CASE WHEN ? > 0 THEN DATE_ADD(NOW(), INTERVAL ? MONTH) ELSE NULL END)              ON DUPLICATE KEY UPDATE duration_months=VALUES(duration_months), expires_at=VALUES(expires_at), assigned_at=NOW()",
+            (email.to_lowercase(), slug, months, months, months),
         )
         .await
         .map_err(|e| e.to_string())
+    }
+    /// Hanya assignment yang masih aktif (lifetime atau belum expired) — untuk daftar course.
+    pub async fn assign_list_active(&self) -> Vec<(String, String)> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        match conn.query("SELECT email,course_slug FROM dc_user_courses WHERE expires_at IS NULL OR expires_at > NOW() ORDER BY email,course_slug").await {
+            Ok(rows) => rows.iter().map(|r| (s(r,0), s(r,1))).collect(),
+            Err(_) => vec![],
+        }
     }
     pub async fn assign_del(&self, email: &str, slug: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
@@ -428,6 +449,15 @@ impl Db {
         .ok()
         .flatten()
         .is_some()
+    }
+    /// Akses aktif = ada assignment DAN (lifetime ATAU belum kedaluwarsa).
+    pub async fn assigned_active(&self, email: &str, slug: &str) -> bool {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return false };
+        conn.exec_first::<u8, _, _>(
+            "SELECT 1 FROM dc_user_courses WHERE lower(email)=lower(?) AND course_slug=?              AND (expires_at IS NULL OR expires_at > NOW())",
+            (email, slug),
+        )
+        .await.ok().flatten().is_some()
     }
 
     pub async fn course_meta_all(&self) -> Vec<(String, String, String, bool, String)> {

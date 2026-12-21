@@ -55,7 +55,7 @@ impl AuthState {
         if self.db.course_audience(&_course.slug).await == "Internal" {
             return false;
         }
-        self.db.assigned(e, &_course.slug).await
+        self.db.assigned_active(e, &_course.slug).await
     }
 
     /// Login dengan email + password. Hash argon2 disimpan di DB.

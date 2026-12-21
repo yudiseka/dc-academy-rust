@@ -34,7 +34,7 @@ async fn main() {
             "mahir-pajak-umkm-dalam-21-hari",
             "mahir-pajak-bonus-workshop",
         ] {
-            db.assign_add(email, slug).await.ok();
+            db.assign_add(email, slug, None).await.ok();
         }
     }
     // admin juga bisa akses semua course
@@ -42,7 +42,7 @@ async fn main() {
         "mahir-pajak-umkm-dalam-21-hari",
         "mahir-pajak-bonus-workshop",
     ] {
-        db.assign_add(&admin, slug).await.ok();
+        db.assign_add(&admin, slug, None).await.ok();
     }
     println!("seeded {} users", rows.len());
 }
