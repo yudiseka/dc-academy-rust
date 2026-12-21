@@ -208,6 +208,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 .subnav a{display:inline-flex;align-items:center;background:#eef1f5;color:var(--navy);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;text-decoration:none}
 .subnav a:hover{background:#e2e7ee}
 .subnav a.on{background:var(--navy);color:#fff}
+.subnav-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 18px}
+.subnav-box{border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px}
+.subnav-box .subnav-h{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:0 0 8px}
+.subnav-links{display:flex;flex-wrap:wrap;gap:6px}
+.subnav-links a{background:#eef1f5;color:var(--navy);border-radius:8px;padding:7px 10px;font-size:13px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.subnav-links a:hover{background:#e2e7ee}
+.subnav-links a.on{background:var(--navy);color:#fff}
 .checklist{max-height:360px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 .checklist label{display:flex;gap:8px;padding:6px 0;font-size:13px}
 .num{text-align:right}
@@ -258,28 +265,36 @@ pub fn breadcrumb(items: &[(&str, String)]) -> String {
 
 /// Sub-navigasi admin — tautan cepat antar halaman kelola.
 pub fn admin_subnav(active: &str) -> String {
-    let items = [
-        ("users", "/admin", "User"),
-        ("crm", "/admin/crm", "CRM Email"),
-        ("campaign", "/admin/campaign", "Campaign"),
-        ("smtp", "/admin/smtp", "SMTP"),
-        ("automation", "/admin/automation", "Automation"),
-        ("access", "/admin/access", "Akses"),
-        ("courses", "/admin/courses", "Course"),
-        ("content", "/admin/content", "Isi Course"),
-        ("durasi", "/admin/durasi", "Durasi"),
-        ("quiz", "/admin/quiz-scores", "Skor Quiz"),
-        ("report", "/admin/user-report", "Report"),
-        ("progress", "/admin/progress", "Progres"),
+    let groups = [
+        ("Pengguna & Akses", vec![
+            ("users", "/admin", "User", "👥"),
+            ("access", "/admin/access", "Akses", "🔑"),
+        ]),
+        ("Email & Otomatisasi", vec![
+            ("crm", "/admin/crm", "CRM Email", "📇"),
+            ("campaign", "/admin/campaign", "Campaign", "📣"),
+            ("smtp", "/admin/smtp", "SMTP", "✉️"),
+            ("automation", "/admin/automation", "Automation", "⚡"),
+        ]),
+        ("Kursus & Konten", vec![
+            ("courses", "/admin/courses", "Course", "▤"),
+            ("content", "/admin/content", "Isi Course", "📝"),
+            ("durasi", "/admin/durasi", "Durasi", "⏱"),
+            ("quiz", "/admin/quiz-scores", "Skor Quiz", "✓"),
+        ]),
+        ("Laporan", vec![
+            ("report", "/admin/user-report", "Report", "📊"),
+            ("progress", "/admin/progress", "Progres", "📈"),
+        ]),
     ];
-    let links: String = items
-        .iter()
-        .map(|(key, href, label)| {
+    let boxes: String = groups.iter().map(|(title, items)| {
+        let links: String = items.iter().map(|(key, href, label, ico)| {
             let on = if *key == active { " on" } else { "" };
-            format!("<a class='{}' href='{}'>{}</a>", on.trim(), href, label)
-        })
-        .collect();
-    format!("<div class=subnav>{}</div>", links)
+            format!("<a class='{}' href='{}'><span aria-hidden='true'>{}</span> {}</a>", on.trim(), href, ico, label)
+        }).collect();
+        format!("<div class=subnav-box><div class=subnav-h>{}</div><div class=subnav-links>{}</div></div>", title, links)
+    }).collect();
+    format!("<div class=subnav-groups>{}</div>", boxes)
 }
 
 /// Status aktif/nonaktif yang konsisten.
