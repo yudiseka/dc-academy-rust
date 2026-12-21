@@ -2280,6 +2280,61 @@ async fn admin_automation_delete(
 }
 
 
+/// Webhook SMTP2GO — terima event delivered/open/click/bounce dll.
+/// Validasi: header X-Smtp2go-Api-Key harus sama dengan API key di DB.
+async fn smtp2go_webhook(State(s): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> impl IntoResponse {
+    let provided = headers.get("x-smtp2go-api-key").and_then(|v| v.to_str().ok())
+        .or_else(|| headers.get("authorization").and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer ").map(|x| x.trim())))
+        .unwrap_or("");
+    let key_ok = match smtp_config(&s).await {
+        Some(c) => c.mode == "api" && !provided.is_empty() && provided == c.pass,
+        None => false,
+    };
+    if !key_ok { return (StatusCode::UNAUTHORIZED, "invalid webhook key".to_string()); }
+    let raw = String::from_utf8_lossy(&body).to_string();
+    let is_form = headers.get("content-type").and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("form-urlencoded")).unwrap_or(false);
+    let v: serde_json::Value = if is_form {
+        let mut m = serde_json::Map::new();
+        for pair in raw.split('&') {
+            let mut it = pair.splitn(2, '=');
+            let k = it.next().unwrap_or("");
+            let val = it.next().unwrap_or("");
+            let dec = |x: &str| {
+                let mut out = String::new(); let b = x.as_bytes(); let mut i = 0;
+                while i < b.len() {
+                    if b[i] == b'%' && i + 2 < b.len() {
+                        if let Ok(h) = u8::from_str_radix(&x[i+1..i+3], 16) { out.push(h as char); i += 3; continue; }
+                    }
+                    if b[i] == b'+' { out.push(' '); } else { out.push(b[i] as char); }
+                    i += 1;
+                }
+                out
+            };
+            m.insert(dec(k), serde_json::Value::String(dec(val)));
+        }
+        serde_json::Value::Object(m)
+    } else {
+        match serde_json::from_str(&raw) { Ok(v) => v, Err(_) => return (StatusCode::BAD_REQUEST, "invalid json".to_string()) }
+    };
+    let event = v["event"].as_str().unwrap_or("").to_string();
+    let email = v["email"].as_str()
+        .or_else(|| v["rcpt"].as_str())
+        .or_else(|| v["recipient"].as_str())
+        .or_else(|| v["recipients"][0].as_str())
+        .or_else(|| v["to"].as_str())
+        .unwrap_or("").to_string();
+    let email_id = v["email_id"].as_str().unwrap_or("").to_string();
+    let subject = v["subject"].as_str().unwrap_or("").to_string();
+    let bounce = v["bounce"].as_str().unwrap_or("").to_string();
+    if event.is_empty() { return (StatusCode::BAD_REQUEST, "missing event".to_string()); }
+    match s.db.smtp_event_add(&email, &event, &email_id, &subject, &bounce, &raw).await {
+        Ok(_) => (StatusCode::OK, "ok".to_string()),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 async fn admin_smtp(
     State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
@@ -2358,6 +2413,7 @@ async fn admin_campaign_send_segment(
 ) -> impl IntoResponse { campaign_send_common(&s, &headers, &f, true).await }
 
     let app = Router::new()
+        .route("/webhook/smtp2go", post(smtp2go_webhook))
         .route("/healthz", get(health))
         .route("/", get(index))
         .route("/katalog", get(courses))

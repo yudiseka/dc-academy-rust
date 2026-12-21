@@ -73,6 +73,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_steps (id BIGINT PRIMARY KEY, automation_id BIGINT NOT NULL, urut INT NOT NULL DEFAULT 0, kind VARCHAR(32) NOT NULL, cfg VARCHAR(4096) NOT NULL DEFAULT '{}', KEY idx_auto (automation_id, urut)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_enrollments (id BIGINT AUTO_INCREMENT PRIMARY KEY, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(24) NOT NULL DEFAULT 'active', step_idx INT NOT NULL DEFAULT 0, next_run_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_enroll (automation_id, email), KEY idx_due (status, next_run_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_smtp_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL, event VARCHAR(32) NOT NULL, email_id VARCHAR(128) NOT NULL DEFAULT '', subject VARCHAR(255) NOT NULL DEFAULT '', bounce VARCHAR(16) NOT NULL DEFAULT '', raw TEXT NOT NULL, received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_email (email), KEY idx_event (event)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY, enrollment_id BIGINT NOT NULL, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, step_idx INT NOT NULL, kind VARCHAR(32) NOT NULL, result VARCHAR(24) NOT NULL, detail VARCHAR(1024) NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_run (automation_id, created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_smtp_config (id TINYINT PRIMARY KEY, host VARCHAR(255) NOT NULL DEFAULT '', port INT NOT NULL DEFAULT 587, user_name VARCHAR(255) NOT NULL DEFAULT '', pass_secret VARCHAR(512) NOT NULL DEFAULT '', from_addr VARCHAR(255) NOT NULL DEFAULT '', secure TINYINT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS dc_campaign_sends (id BIGINT AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '', sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(campaign_id), INDEX(sent_at))",
@@ -737,6 +738,21 @@ impl Db {
         conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
     }
 
+    pub async fn smtp_event_add(&self, email: &str, event: &str, email_id: &str, subject: &str, bounce: &str, raw: &str) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let e = Self::esc_sql;
+        let sql = format!("INSERT INTO dc_smtp_events(email,event,email_id,subject,bounce,raw) VALUES('{a}','{b}','{c}','{d}','{f}','{g}')",
+            a=e(email), b=e(event), c=e(email_id), d=e(subject), f=e(bounce), g=e(raw));
+        conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
+    }
+    pub async fn smtp_events(&self, limit: i64) -> Vec<Value> {
+        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let q = format!("SELECT email,event,email_id,subject,bounce,received_at FROM dc_smtp_events ORDER BY id DESC LIMIT {}", limit);
+        match conn.query(q).await {
+            Ok(rs) => rs.iter().map(|r| serde_json::json!({"email":s(r,0),"event":s(r,1),"email_id":s(r,2),"subject":s(r,3),"bounce":s(r,4),"received_at":s(r,5)})).collect(),
+            Err(_) => vec![],
+        }
+    }
     pub async fn campaign_send_log(&self, campaign_id: i64, limit: i64) -> Vec<Value> {
         let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
         let q = format!("SELECT id,email,status,error,sent_at FROM dc_campaign_sends WHERE campaign_id={campaign_id} ORDER BY id DESC LIMIT {limit}", campaign_id=campaign_id, limit=limit);
