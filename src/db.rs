@@ -71,7 +71,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS dc_crm_automation_steps (id BIGINT PRIMARY KEY, automation_id BIGINT NOT NULL, urut INT NOT NULL DEFAULT 0, kind VARCHAR(32) NOT NULL, cfg VARCHAR(4096) NOT NULL DEFAULT '{}', KEY idx_auto (automation_id, urut)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_crm_automation_steps (id BIGINT PRIMARY KEY, automation_id BIGINT NOT NULL, urut INT NOT NULL DEFAULT 0, kind VARCHAR(32) NOT NULL, cfg VARCHAR(4096) NOT NULL DEFAULT '{}', parent_step_id BIGINT NOT NULL DEFAULT 0, branch VARCHAR(8) NOT NULL DEFAULT '', KEY idx_auto (automation_id, urut)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_enrollments (id BIGINT AUTO_INCREMENT PRIMARY KEY, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(24) NOT NULL DEFAULT 'active', step_idx INT NOT NULL DEFAULT 0, next_run_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_enroll (automation_id, email), KEY idx_due (status, next_run_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_smtp_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL, event VARCHAR(32) NOT NULL, email_id VARCHAR(128) NOT NULL DEFAULT '', subject VARCHAR(255) NOT NULL DEFAULT '', bounce VARCHAR(16) NOT NULL DEFAULT '', raw TEXT NOT NULL, received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_email (email), KEY idx_event (event)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_automation_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY, enrollment_id BIGINT NOT NULL, automation_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, step_idx INT NOT NULL, kind VARCHAR(32) NOT NULL, result VARCHAR(24) NOT NULL, detail VARCHAR(1024) NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_run (automation_id, created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -572,18 +572,32 @@ impl Db {
     // ---- CRM Email: kontak, list, tag (lokal — bukan FluentCRM produksi) ----
     pub async fn crm_contact_get(&self, email: &str) -> Option<Value> {
         let mut conn = self.pool.get_conn().await.ok()?;
-        let row: Option<mysql_async::Row> = conn.query_first(format!(
-            "SELECT email,name,phone,source FROM dc_crm_contacts WHERE email='{}'",
-            email.replace("'", "''")
-        )).await.ok()?;
-        row.map(|r| serde_json::json!({
-            "email": s(&r,0), "name": s(&r,1), "phone": s(&r,2), "source": s(&r,3),
-        }))
+        let row: Option<mysql_async::Row> = conn
+            .query_first(format!(
+                "SELECT email,name,phone,source FROM dc_crm_contacts WHERE email='{}'",
+                email.replace("'", "''")
+            ))
+            .await
+            .ok()?;
+        row.map(|r| {
+            serde_json::json!({
+                "email": s(&r,0), "name": s(&r,1), "phone": s(&r,2), "source": s(&r,3),
+            })
+        })
     }
 
     /// Kontak CRM dengan pagination. Return (total, rows).
-    pub async fn crm_contacts(&self, list_id: Option<i64>, tag_id: Option<i64>, page: i64, per_page: i64) -> (i64, Vec<Value>) {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return (0, vec![]) };
+    pub async fn crm_contacts(
+        &self,
+        list_id: Option<i64>,
+        tag_id: Option<i64>,
+        page: i64,
+        per_page: i64,
+    ) -> (i64, Vec<Value>) {
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return (0, vec![]),
+        };
         let mut where_sql = String::from("1=1");
         if let Some(id) = list_id {
             where_sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_list x WHERE x.email=c.email AND x.list_id={})", id));
@@ -591,41 +605,74 @@ impl Db {
         if let Some(id) = tag_id {
             where_sql.push_str(&format!(" AND EXISTS(SELECT 1 FROM dc_crm_contact_tag x WHERE x.email=c.email AND x.tag_id={})", id));
         }
-        let total: i64 = match conn.query_first(format!("SELECT COUNT(*) FROM dc_crm_contacts c WHERE {}", where_sql)).await {
-            Ok(Some(v)) => v, _ => 0,
+        let total: i64 = match conn
+            .query_first(format!(
+                "SELECT COUNT(*) FROM dc_crm_contacts c WHERE {}",
+                where_sql
+            ))
+            .await
+        {
+            Ok(Some(v)) => v,
+            _ => 0,
         };
         let offset = (page.max(1) - 1) * per_page;
         let sql = format!("SELECT email,name,phone,source FROM dc_crm_contacts c WHERE {} ORDER BY email LIMIT {} OFFSET {}", where_sql, per_page, offset);
         match conn.query(sql).await {
-            Ok(rows) => (total, rows.iter().map(|r| serde_json::json!({
-                "email": s(r,0), "name": s(r,1), "phone": s(r,2), "source": s(r,3),
-            })).collect()),
+            Ok(rows) => (
+                total,
+                rows.iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "email": s(r,0), "name": s(r,1), "phone": s(r,2), "source": s(r,3),
+                        })
+                    })
+                    .collect(),
+            ),
             Err(_) => (total, vec![]),
         }
     }
 
-    pub async fn crm_contact_put(&self, email: &str, name: &str, phone: &str, source: &str) -> Result<(), String> {
+    pub async fn crm_contact_put(
+        &self,
+        email: &str,
+        name: &str,
+        phone: &str,
+        source: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop(
             "INSERT INTO dc_crm_contacts(email,name,phone,source) VALUES(?,?,?,?) \
              ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),source=VALUES(source)",
             (email, name, phone, source),
-        ).await.map_err(|e| e.to_string())
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
 
     pub async fn crm_contact_del(&self, email: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_crm_contacts WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_crm_contact_list WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_crm_contact_tag WHERE email=?", (email,)).await.map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contacts WHERE email=?", (email,))
+            .await
+            .map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contact_list WHERE email=?", (email,))
+            .await
+            .map_err(|e| e.to_string())?;
+        conn.exec_drop("DELETE FROM dc_crm_contact_tag WHERE email=?", (email,))
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     // ---- Campaign & Automation (konsep FluentCRM, data lokal) ----
-    fn esc_sql(v: &str) -> String { v.replace("'", "''") }
+    fn esc_sql(v: &str) -> String {
+        v.replace("'", "''")
+    }
 
     pub async fn crm_campaigns(&self) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query("SELECT id,title,slug,status,subject,pre_header,body,stats,created_at,updated_at FROM dc_crm_campaigns ORDER BY id DESC").await {
             Ok(rows) => rows.iter().map(|r| serde_json::json!({
                 "id": i64v(r,0), "title": s(r,1), "slug": s(r,2), "status": s(r,3),
@@ -639,14 +686,25 @@ impl Db {
     pub async fn crm_campaign_get(&self, id: i64) -> Option<Value> {
         let mut conn = self.pool.get_conn().await.ok()?;
         let r: Option<Row> = conn.query_first(format!("SELECT id,title,slug,status,subject,pre_header,body,stats,created_at,updated_at FROM dc_crm_campaigns WHERE id={}", id)).await.ok()?;
-        r.map(|r| serde_json::json!({
-            "id": i64v(&r,0), "title": s(&r,1), "slug": s(&r,2), "status": s(&r,3),
-            "subject": s(&r,4), "pre_header": s(&r,5), "body": s(&r,6), "stats": s(&r,7),
-            "created_at": s(&r,8), "updated_at": s(&r,9),
-        }))
+        r.map(|r| {
+            serde_json::json!({
+                "id": i64v(&r,0), "title": s(&r,1), "slug": s(&r,2), "status": s(&r,3),
+                "subject": s(&r,4), "pre_header": s(&r,5), "body": s(&r,6), "stats": s(&r,7),
+                "created_at": s(&r,8), "updated_at": s(&r,9),
+            })
+        })
     }
 
-    pub async fn crm_campaign_put(&self, id: i64, title: &str, slug: &str, status: &str, subject: &str, pre: &str, body: &str) -> Result<(), String> {
+    pub async fn crm_campaign_put(
+        &self,
+        id: i64,
+        title: &str,
+        slug: &str,
+        status: &str,
+        subject: &str,
+        pre: &str,
+        body: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
         conn.exec_drop(format!("INSERT INTO dc_crm_campaigns(id,title,slug,status,subject,pre_header,body,created_at,updated_at) VALUES({id},'{t}','{sl}','{st}','{su}','{pr}','{bo}',NOW(),NOW()) ON DUPLICATE KEY UPDATE title='{t}',slug='{sl}',status='{st}',subject='{su}',pre_header='{pr}',body='{bo}',updated_at=NOW()",
@@ -655,11 +713,16 @@ impl Db {
 
     pub async fn crm_campaign_del(&self, id: i64) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_crm_campaigns WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_crm_campaigns WHERE id=?", (id,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn crm_automations(&self) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query("SELECT id,title,trigger_name,status,conditions,settings,subscribers_count,description,source_tag_ids,created_at,updated_at FROM dc_crm_automations ORDER BY id DESC").await {
             Ok(rows) => rows.iter().map(|r| serde_json::json!({
                 "id": i64v(r,0), "title": s(r,1), "trigger": s(r,2), "status": s(r,3),
@@ -680,7 +743,17 @@ impl Db {
         }))
     }
 
-    pub async fn crm_automation_put(&self, id: i64, title: &str, status: &str, conditions: &str, settings: &str, subs: i64, desc: &str, src_ids: &str) -> Result<(), String> {
+    pub async fn crm_automation_put(
+        &self,
+        id: i64,
+        title: &str,
+        status: &str,
+        conditions: &str,
+        settings: &str,
+        subs: i64,
+        desc: &str,
+        src_ids: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
         conn.exec_drop(format!("INSERT INTO dc_crm_automations(id,title,status,conditions,settings,subscribers_count,description,source_tag_ids,created_at,updated_at) VALUES({id},'{t}','{st}','{co}','{se}',{su},'{de}','{si}',NOW(),NOW()) ON DUPLICATE KEY UPDATE title='{t}',status='{st}',conditions='{co}',settings='{se}',subscribers_count={su},description='{de}',source_tag_ids='{si}',updated_at=NOW()",
@@ -689,33 +762,85 @@ impl Db {
 
     pub async fn crm_automation_del(&self, id: i64) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+        conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn automation_steps(&self, automation_id: i64) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        let q = format!("SELECT id,urut,kind,cfg FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id", automation_id);
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        let q = format!("SELECT id,urut,kind,cfg,parent_step_id,branch FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id", automation_id);
         match conn.query(q).await {
-            Ok(rows) => rows.into_iter().map(|r: mysql_async::Row| serde_json::json!({
-                "id": i64v(&r,0), "urut": i64v(&r,1), "kind": s(&r,2), "cfg": s(&r,3),
-            })).collect(),
+            Ok(rows) => rows
+                .into_iter()
+                .map(|r: mysql_async::Row| {
+                    serde_json::json!({
+                        "id": i64v(&r,0), "urut": i64v(&r,1), "kind": s(&r,2), "cfg": s(&r,3),
+                        "parent_step_id": i64v(&r,4), "branch": s(&r,5),
+                    })
+                })
+                .collect(),
             Err(_) => vec![],
         }
     }
-    pub async fn automation_steps_replace(&self, automation_id: i64, steps: &[Value]) -> Result<(), String> {
+    pub async fn automation_steps_replace(
+        &self,
+        automation_id: i64,
+        steps: &[Value],
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        let mut next: i64 = conn.query_first("SELECT COALESCE(MAX(id),0)+1 FROM dc_crm_automation_steps").await.ok().flatten().unwrap_or(1);
+        let mut next: i64 = conn
+            .query_first("SELECT COALESCE(MAX(id),0)+1 FROM dc_crm_automation_steps")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(1);
         // Pertahankan id lama supaya form edit/reorder tidak kehilangan target.
-        let existing: Vec<i64> = conn.query(format!("SELECT id FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id", automation_id))
-            .await.ok().map(|rs| rs.into_iter().map(|r: mysql_async::Row| i64v(&r,0)).filter(|x| *x > 0).collect()).unwrap_or_default();
-        conn.exec_drop(format!("DELETE FROM dc_crm_automation_steps WHERE automation_id={}", automation_id), ()).await.map_err(|e| e.to_string())?;
+        let existing: Vec<i64> = conn
+            .query(format!(
+                "SELECT id FROM dc_crm_automation_steps WHERE automation_id={} ORDER BY urut,id",
+                automation_id
+            ))
+            .await
+            .ok()
+            .map(|rs| {
+                rs.into_iter()
+                    .map(|r: mysql_async::Row| i64v(&r, 0))
+                    .filter(|x| *x > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        conn.exec_drop(
+            format!(
+                "DELETE FROM dc_crm_automation_steps WHERE automation_id={}",
+                automation_id
+            ),
+            (),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         for (i, st) in steps.iter().enumerate() {
             let kind = st["kind"].as_str().unwrap_or("wait");
-            let cfg = st["cfg"].as_str().map(|x| x.to_string()).unwrap_or_else(|| st["cfg"].to_string());
+            let cfg = st["cfg"]
+                .as_str()
+                .map(|x| x.to_string())
+                .unwrap_or_else(|| st["cfg"].to_string());
             let e = Self::esc_sql;
-            let id = st["id"].as_i64().or_else(|| existing.get(i).copied()).unwrap_or_else(|| { let v = next; next += 1; v });
-            conn.exec_drop(format!("INSERT INTO dc_crm_automation_steps(id,automation_id,urut,kind,cfg) VALUES({},{},{},'{}','{}')",
-                id, automation_id, i, e(kind), e(&cfg)), ()).await.map_err(|e| e.to_string())?;
+            let id = st["id"]
+                .as_i64()
+                .or_else(|| existing.get(i).copied())
+                .unwrap_or_else(|| {
+                    let v = next;
+                    next += 1;
+                    v
+                });
+            let parent = st["parent_step_id"].as_i64().unwrap_or(0);
+            let branch = st["branch"].as_str().unwrap_or("");
+            conn.exec_drop(format!("INSERT INTO dc_crm_automation_steps(id,automation_id,urut,kind,cfg,parent_step_id,branch) VALUES({},{},{},'{}','{}',{},'{}')",
+                id, automation_id, i, e(kind), e(&cfg), parent, e(branch)), ()).await.map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -730,15 +855,36 @@ impl Db {
             })
         })
     }
-    pub async fn smtp_put(&self, host: &str, port: i64, user: &str, pass: &str, from: &str, secure: i64, mode: &str) -> Result<(), String> {
+    pub async fn smtp_put(
+        &self,
+        host: &str,
+        port: i64,
+        user: &str,
+        pass: &str,
+        from: &str,
+        secure: i64,
+        mode: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
-        let pass_sql = if pass.is_empty() { "pass_secret".to_string() } else { format!("'{}'", e(pass)) };
+        let pass_sql = if pass.is_empty() {
+            "pass_secret".to_string()
+        } else {
+            format!("'{}'", e(pass))
+        };
         let sql = format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure,mode) VALUES(1,'{h}',{p},'{u}',{pa},'{f}',{se},'{m}') ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',pass_secret={pa},from_addr='{f}',secure={se},mode='{m}'", h=e(host), p=port, u=e(user), pa=pass_sql, f=e(from), se=secure, m=e(mode));
         conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
     }
 
-    pub async fn smtp_event_add(&self, email: &str, event: &str, email_id: &str, subject: &str, bounce: &str, raw: &str) -> Result<(), String> {
+    pub async fn smtp_event_add(
+        &self,
+        email: &str,
+        event: &str,
+        email_id: &str,
+        subject: &str,
+        bounce: &str,
+        raw: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
         let sql = format!("INSERT INTO dc_smtp_events(email,event,email_id,subject,bounce,raw) VALUES('{a}','{b}','{c}','{d}','{f}','{g}')",
@@ -746,7 +892,10 @@ impl Db {
         conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
     }
     pub async fn smtp_events(&self, limit: i64) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         let q = format!("SELECT email,event,email_id,subject,bounce,received_at FROM dc_smtp_events ORDER BY id DESC LIMIT {}", limit);
         match conn.query(q).await {
             Ok(rs) => rs.iter().map(|r| serde_json::json!({"email":s(r,0),"event":s(r,1),"email_id":s(r,2),"subject":s(r,3),"bounce":s(r,4),"received_at":s(r,5)})).collect(),
@@ -754,7 +903,10 @@ impl Db {
         }
     }
     pub async fn campaign_send_log(&self, campaign_id: i64, limit: i64) -> Vec<Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         let q = format!("SELECT id,email,status,error,sent_at FROM dc_campaign_sends WHERE campaign_id={campaign_id} ORDER BY id DESC LIMIT {limit}", campaign_id=campaign_id, limit=limit);
         match conn.query(q).await {
             Ok(rs) => rs.iter().map(|r| serde_json::json!({"id": i64v(r,0), "email": s(r,1), "status": s(r,2), "error": s(r,3), "sent_at": s(r,4)})).collect(),
@@ -762,11 +914,26 @@ impl Db {
         }
     }
     pub async fn campaign_send_count(&self, since: &str) -> i64 {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return 0 };
-        let q = format!("SELECT COUNT(*) FROM dc_campaign_sends WHERE status='ok' AND sent_at >= '{since}'", since=Self::esc_sql(since));
-        match conn.query_first::<i64, _>(q).await { Ok(Some(n)) => n, _ => 0 }
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return 0,
+        };
+        let q = format!(
+            "SELECT COUNT(*) FROM dc_campaign_sends WHERE status='ok' AND sent_at >= '{since}'",
+            since = Self::esc_sql(since)
+        );
+        match conn.query_first::<i64, _>(q).await {
+            Ok(Some(n)) => n,
+            _ => 0,
+        }
     }
-    pub async fn campaign_send_add(&self, campaign_id: i64, email: &str, status: &str, error: &str) -> Result<(), String> {
+    pub async fn campaign_send_add(
+        &self,
+        campaign_id: i64,
+        email: &str,
+        status: &str,
+        error: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let e = Self::esc_sql;
         conn.exec_drop(format!("INSERT INTO dc_campaign_sends(campaign_id,email,status,error) VALUES({id},'{em}','{st}','{er}')",
@@ -774,8 +941,14 @@ impl Db {
     }
 
     pub async fn crm_allowed_emails(&self) -> Vec<String> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
-        match conn.query("SELECT email FROM dc_allowed_email ORDER BY email").await {
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
+        match conn
+            .query("SELECT email FROM dc_allowed_email ORDER BY email")
+            .await
+        {
             Ok(rows) => rows.into_iter().map(|r| s(&r, 0)).collect(),
             Err(_) => vec![],
         }
@@ -791,36 +964,65 @@ impl Db {
         tag_id: Option<i64>,
         dry: bool,
     ) -> Result<(usize, usize, usize, usize), String> {
-        if dry { return Ok((rows.len(), 0, 0, 0)); }
+        if dry {
+            return Ok((rows.len(), 0, 0, 0));
+        }
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        let mut nuovo = 0usize; let mut upd = 0usize; let mut skip = 0usize;
+        let mut nuovo = 0usize;
+        let mut upd = 0usize;
+        let mut skip = 0usize;
         for (email, name, phone) in rows {
-            let exists: Vec<mysql_async::Value> = conn.exec(
-                "SELECT email FROM dc_crm_contacts WHERE email=?", (email,)
-            ).await.map_err(|e| e.to_string())?;
-            if exists.is_empty() { nuovo += 1; } else { upd += 1; }
+            let exists: Vec<mysql_async::Value> = conn
+                .exec("SELECT email FROM dc_crm_contacts WHERE email=?", (email,))
+                .await
+                .map_err(|e| e.to_string())?;
+            if exists.is_empty() {
+                nuovo += 1;
+            } else {
+                upd += 1;
+            }
             conn.exec_drop(
                 "INSERT INTO dc_crm_contacts(email,name,phone,source) VALUES(?,?,?,?)
                  ON DUPLICATE KEY UPDATE name=IF(VALUES(name)<>'',VALUES(name),name),
                    phone=IF(VALUES(phone)<>'',VALUES(phone),phone),
                    source=VALUES(source)",
                 (email, name, phone, source),
-            ).await.map_err(|e| e.to_string())?;
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             if let Some(id) = list_id {
-                conn.exec_drop("INSERT IGNORE INTO dc_crm_contact_list(email,list_id) VALUES(?,?)", (email, id))
-                    .await.map_err(|e| e.to_string())?;
+                conn.exec_drop(
+                    "INSERT IGNORE INTO dc_crm_contact_list(email,list_id) VALUES(?,?)",
+                    (email, id),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
             }
             if let Some(id) = tag_id {
-                conn.exec_drop("INSERT IGNORE INTO dc_crm_contact_tag(email,tag_id) VALUES(?,?)", (email, id))
-                    .await.map_err(|e| e.to_string())?;
+                conn.exec_drop(
+                    "INSERT IGNORE INTO dc_crm_contact_tag(email,tag_id) VALUES(?,?)",
+                    (email, id),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
             }
         }
         Ok((rows.len(), nuovo, upd, skip))
     }
 
     /// Pasang satu list/tag ke kontak: act=add|del, kind=list|tag.
-    pub async fn crm_link(&self, email: &str, kind: &str, id: i64, add: bool) -> Result<(), String> {
-        let table = if kind == "tag" { "dc_crm_contact_tag" } else { "dc_crm_contact_list" };
+    pub async fn crm_link(
+        &self,
+        email: &str,
+        kind: &str,
+        id: i64,
+        add: bool,
+    ) -> Result<(), String> {
+        let table = if kind == "tag" {
+            "dc_crm_contact_tag"
+        } else {
+            "dc_crm_contact_list"
+        };
         let col = if kind == "tag" { "tag_id" } else { "list_id" };
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         let sql = if add {
@@ -828,13 +1030,21 @@ impl Db {
         } else {
             format!("DELETE FROM {} WHERE email=? AND {}=?", table, col)
         };
-        conn.exec_drop(sql, (email, id)).await.map_err(|e| e.to_string())
+        conn.exec_drop(sql, (email, id))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Satu query ambil semua label list & tag tiap kontak (dipakai render).
-    pub async fn crm_labels(&self) -> std::collections::HashMap<String, (Vec<String>, Vec<String>)> {
-        let mut out: std::collections::HashMap<String, (Vec<String>, Vec<String>)> = std::collections::HashMap::new();
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return out };
+    pub async fn crm_labels(
+        &self,
+    ) -> std::collections::HashMap<String, (Vec<String>, Vec<String>)> {
+        let mut out: std::collections::HashMap<String, (Vec<String>, Vec<String>)> =
+            std::collections::HashMap::new();
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return out,
+        };
         if let Ok(rows) = conn.query(
             "SELECT x.email,l.name FROM dc_crm_contact_list x JOIN dc_crm_lists l ON l.id=x.list_id ORDER BY l.name"
         ).await {
@@ -851,7 +1061,10 @@ impl Db {
     /// List & tag nama untuk satu email saja.
     pub async fn crm_labels_for(&self, email: &str) -> (Vec<String>, Vec<String>) {
         let mut out = (Vec::new(), Vec::new());
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return out };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return out,
+        };
         let e = email.replace("'", "''");
         if let Ok(rows) = conn.query(format!(
             "SELECT l.name FROM dc_crm_contact_list x JOIN dc_crm_lists l ON l.id=x.list_id WHERE x.email='{}' ORDER BY l.name", e
@@ -868,22 +1081,43 @@ impl Db {
 
     pub async fn crm_groups(&self, kind: &str) -> Vec<(i64, String, i64)> {
         let (table, count_sql) = if kind == "tag" {
-            ("dc_crm_tags", "SELECT COUNT(*) FROM dc_crm_contact_tag x WHERE x.tag_id=t.id")
+            (
+                "dc_crm_tags",
+                "SELECT COUNT(*) FROM dc_crm_contact_tag x WHERE x.tag_id=t.id",
+            )
         } else {
-            ("dc_crm_lists", "SELECT COUNT(*) FROM dc_crm_contact_list x WHERE x.list_id=t.id")
+            (
+                "dc_crm_lists",
+                "SELECT COUNT(*) FROM dc_crm_contact_list x WHERE x.list_id=t.id",
+            )
         };
-        let sql = format!("SELECT t.id,t.name,({}) AS n FROM {} t ORDER BY t.name", count_sql, table);
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let sql = format!(
+            "SELECT t.id,t.name,({}) AS n FROM {} t ORDER BY t.name",
+            count_sql, table
+        );
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         match conn.query(sql).await {
-            Ok(rows) => rows.iter().map(|r| (i64v(r,0), s(r,1), i64v(r,2))).collect(),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| (i64v(r, 0), s(r, 1), i64v(r, 2)))
+                .collect(),
             Err(_) => vec![],
         }
     }
 
     pub async fn crm_group_add(&self, kind: &str, name: &str) -> Result<(), String> {
-        let table = if kind == "tag" { "dc_crm_tags" } else { "dc_crm_lists" };
+        let table = if kind == "tag" {
+            "dc_crm_tags"
+        } else {
+            "dc_crm_lists"
+        };
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop(format!("INSERT INTO {}(name) VALUES(?)", table), (name,)).await.map_err(|e| e.to_string())
+        conn.exec_drop(format!("INSERT INTO {}(name) VALUES(?)", table), (name,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn crm_group_del(&self, kind: &str, id: i64) -> Result<(), String> {
@@ -893,9 +1127,13 @@ impl Db {
             ("dc_crm_lists", "dc_crm_contact_list")
         };
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
-        conn.exec_drop(format!("DELETE FROM {} WHERE id=?", table), (id,)).await.map_err(|e| e.to_string())?;
+        conn.exec_drop(format!("DELETE FROM {} WHERE id=?", table), (id,))
+            .await
+            .map_err(|e| e.to_string())?;
         let col = if kind == "tag" { "tag_id" } else { "list_id" };
-        conn.exec_drop(format!("DELETE FROM {} WHERE {}=?", link, col), (id,)).await.map_err(|e| e.to_string())
+        conn.exec_drop(format!("DELETE FROM {} WHERE {}=?", link, col), (id,))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn lead_save(
@@ -916,9 +1154,10 @@ impl Db {
     }
 }
 
-
 impl Db {
-    fn txt(row: &mysql_async::Row, i: usize) -> String { row.get::<String, _>(i).unwrap_or_default() }
+    fn txt(row: &mysql_async::Row, i: usize) -> String {
+        row.get::<String, _>(i).unwrap_or_default()
+    }
 
     pub async fn enroll_add(&self, automation_id: i64, email: &str) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
@@ -928,19 +1167,29 @@ impl Db {
     }
 
     pub async fn enrollments(&self, automation_id: i64) -> Vec<serde_json::Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         let rows: Vec<mysql_async::Row> = conn.query(format!(
             "SELECT id,email,status,step_idx,next_run_at FROM dc_crm_automation_enrollments WHERE automation_id={aid} ORDER BY id DESC LIMIT 100",
             aid = automation_id)).await.unwrap_or_default();
-        rows.iter().map(|r| serde_json::json!({
-            "id": i64v(r,0), "email": Self::txt(r,1), "status": Self::txt(r,2),
-            "step_idx": i64v(r,3), "next_run_at": Self::txt(r,4),
-        })).collect()
+        rows.iter()
+            .map(|r| {
+                serde_json::json!({
+                    "id": i64v(r,0), "email": Self::txt(r,1), "status": Self::txt(r,2),
+                    "step_idx": i64v(r,3), "next_run_at": Self::txt(r,4),
+                })
+            })
+            .collect()
     }
 
     /// Ambil enrollment yang due untuk diproses runner.
     pub async fn enroll_due(&self, limit: i64) -> Vec<serde_json::Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         let rows: Vec<mysql_async::Row> = conn.query(format!(
             "SELECT id,automation_id,email,step_idx FROM dc_crm_automation_enrollments WHERE status='active' AND next_run_at<=NOW() ORDER BY next_run_at LIMIT {lim}",
             lim = limit)).await.unwrap_or_default();
@@ -949,7 +1198,13 @@ impl Db {
         })).collect()
     }
 
-    pub async fn enroll_update(&self, id: i64, step_idx: i64, next_run_sql: &str, status: &str) -> Result<(), String> {
+    pub async fn enroll_update(
+        &self,
+        id: i64,
+        step_idx: i64,
+        next_run_sql: &str,
+        status: &str,
+    ) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop(format!(
             "UPDATE dc_crm_automation_enrollments SET step_idx={si},next_run_at={nr},status='{st}' WHERE id={id}",
@@ -958,8 +1213,15 @@ impl Db {
 
     pub async fn contact_has_tag(&self, email: &str, tag_id: i64) -> bool {
         if let Ok(mut c) = self.pool.get_conn().await {
-            let r: Option<mysql_async::Row> = c.query_first(format!(
-                "SELECT 1 FROM dc_crm_contact_tag WHERE email='{}' AND tag_id={}", email.replace('\'', "''"), tag_id)).await.ok().flatten();
+            let r: Option<mysql_async::Row> = c
+                .query_first(format!(
+                    "SELECT 1 FROM dc_crm_contact_tag WHERE email='{}' AND tag_id={}",
+                    email.replace('\'', "''"),
+                    tag_id
+                ))
+                .await
+                .ok()
+                .flatten();
             return r.is_some();
         }
         false
@@ -967,15 +1229,33 @@ impl Db {
 
     pub async fn contact_field(&self, email: &str, field: &str) -> String {
         let allowed = ["name", "phone", "source", "email"];
-        if !allowed.contains(&field) { return String::new(); }
+        if !allowed.contains(&field) {
+            return String::new();
+        }
         if let Ok(mut c) = self.pool.get_conn().await {
-            let r: Option<String> = c.query_first(format!("SELECT {} FROM dc_crm_contacts WHERE email='{}'", field, email.replace('\'', "''"))).await.ok().flatten();
+            let r: Option<String> = c
+                .query_first(format!(
+                    "SELECT {} FROM dc_crm_contacts WHERE email='{}'",
+                    field,
+                    email.replace('\'', "''")
+                ))
+                .await
+                .ok()
+                .flatten();
             return r.unwrap_or_default();
         }
         String::new()
     }
 
-    pub async fn run_log(&self, automation_id: i64, email: &str, step_idx: i64, kind: &str, result: &str, detail: &str) {
+    pub async fn run_log(
+        &self,
+        automation_id: i64,
+        email: &str,
+        step_idx: i64,
+        kind: &str,
+        result: &str,
+        detail: &str,
+    ) {
         if let Ok(mut conn) = self.pool.get_conn().await {
             let _ = conn.exec_drop(format!(
                 "INSERT INTO dc_crm_automation_runs (enrollment_id,automation_id,email,step_idx,kind,result,detail) VALUES(0,{aid},'{em}',{si},'{k}','{r}','{d}')",
@@ -985,7 +1265,10 @@ impl Db {
     }
 
     pub async fn automation_runs(&self, automation_id: i64, limit: i64) -> Vec<serde_json::Value> {
-        let mut conn = match self.pool.get_conn().await { Ok(c) => c, Err(_) => return vec![] };
+        let mut conn = match self.pool.get_conn().await {
+            Ok(c) => c,
+            Err(_) => return vec![],
+        };
         let rows: Vec<mysql_async::Row> = conn.query(format!(
             "SELECT email,step_idx,kind,result,detail,created_at FROM dc_crm_automation_runs WHERE automation_id={aid} ORDER BY id DESC LIMIT {lim}",
             aid = automation_id, lim = limit)).await.unwrap_or_default();
