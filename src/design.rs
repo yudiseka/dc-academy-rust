@@ -231,6 +231,7 @@ pub fn admin_subnav(active: &str) -> String {
         ("users", "/admin", "User"),
         ("crm", "/admin/crm", "CRM Email"),
         ("campaign", "/admin/campaign", "Campaign"),
+        ("smtp", "/admin/smtp", "SMTP"),
         ("automation", "/admin/automation", "Automation"),
         ("access", "/admin/access", "Akses"),
         ("courses", "/admin/courses", "Course"),

@@ -1892,6 +1892,13 @@ async fn main() {
         auth: Arc::new(AuthState::new(&root, db)),
     };
 
+async fn smtp_config(s: &AppState) -> Option<dc_academy_rust::mailer::SmtpConfig> {
+    if let Some(v) = s.db.smtp_get().await {
+        if let Some(c) = dc_academy_rust::mailer::SmtpConfig::from_db(&v) { return Some(c); }
+    }
+    dc_academy_rust::mailer::SmtpConfig::from_env()
+}
+
 fn chrono_date_today() -> String {
     // UTC YYYY-MM-DD dari SystemTime, tanpa dependency chrono.
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
@@ -1929,7 +1936,7 @@ async fn admin_campaign_edit(
     let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
     let row = if id > 0 { s.db.crm_campaign_get(id).await } else { None };
     let msg = q.get("msg").map(|x| x.as_str());
-    let ready = dc_academy_rust::mailer::SmtpConfig::from_env().is_some();
+    let ready = smtp_config(&s).await.is_some();
     let quota = s.db.campaign_send_count(&chrono_date_today()).await;
     let log = if id > 0 { s.db.campaign_send_log(id, 20).await } else { vec![] };
     Html(dc_academy_rust::admin_render::campaign_edit(row.as_ref(), msg, &session_email(&s, &headers).await, &csrf_of(&headers), ready, quota, &log)).into_response()
@@ -2050,6 +2057,32 @@ async fn admin_automation_delete(
 }
 
 
+async fn admin_smtp(
+    State(s): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let cfg = s.db.smtp_get().await;
+    let ready = smtp_config(&s).await.is_some();
+    let msg = q.get("msg").map(|x| x.as_str());
+    Html(dc_academy_rust::admin_render::smtp_page(cfg.as_ref(), ready, msg, &session_email(&s, &headers).await, &csrf_of(&headers))).into_response()
+}
+async fn admin_smtp_save(
+    State(s): State<AppState>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !require_admin(&s, &headers).await { return admin_deny(); }
+    let csrf = csrf_of(&headers);
+    if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
+        return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
+    }
+    let get = |k: &str| f.get(k).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
+    let port = get("port").parse::<i64>().unwrap_or(587).clamp(1, 65535);
+    let secure = if get("secure") == "1" { 1 } else { 0 };
+    match s.db.smtp_put(&get("host"), port, &get("user"), &get("pass"), &get("from"), secure).await {
+        Ok(_) => redirect_to("/admin/smtp?msg=konfigurasi%20tersimpan"),
+        Err(e) => redirect_to(&format!("/admin/smtp?msg={}", urlencode(&e))),
+    }
+}
+
 async fn campaign_send_common(
     s: &AppState, headers: &HeaderMap, f: &HashMap<String, String>, segmen: bool,
 ) -> axum::response::Response {
@@ -2058,7 +2091,7 @@ async fn campaign_send_common(
     if f.get("csrf").map(|x| x.as_str()) != Some(csrf.as_str()) {
         return Html("<h1>403 — CSRF tidak valid</h1>".to_string()).into_response();
     }
-    let Some(cfg) = dc_academy_rust::mailer::SmtpConfig::from_env() else {
+    let Some(cfg) = smtp_config(s).await else {
         return redirect_to("/admin/campaign?msg=SMTP%20belum%20terkonfigurasi");
     };
     let id: i64 = f.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -2126,6 +2159,8 @@ async fn admin_campaign_send_segment(
         .route("/admin", get(admin_dashboard))
         .route("/admin/users", get(admin_users))
         .route("/admin/crm", get(admin_crm))
+        .route("/admin/smtp", get(admin_smtp))
+        .route("/admin/smtp/save", post(admin_smtp_save))
         .route("/admin/campaign", get(admin_campaign))
         .route("/admin/campaign/edit", get(admin_campaign_edit))
         .route("/admin/campaign/save", post(admin_campaign_save))

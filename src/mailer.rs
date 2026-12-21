@@ -15,7 +15,20 @@ pub struct SmtpConfig {
 }
 
 impl SmtpConfig {
-    /// Kembalikan None kalau kredensial belum lengkap (fitur belum aktif).
+    /// Konfigurasi dari DB (diisi lewat halaman /admin/smtp).
+    pub fn from_db(v: &serde_json::Value) -> Option<Self> {
+        let get = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+        let host = get("host");
+        let port = v["port"].as_i64().unwrap_or(587) as u16;
+        let user = get("user");
+        let pass = get("pass");
+        let from = { let f = get("from"); if f.is_empty() { user.clone() } else { f } };
+        let secure = v["secure"].as_i64().unwrap_or(0) == 1;
+        if host.is_empty() || user.is_empty() || pass.is_empty() { return None; }
+        Some(Self { host, port, user, pass, from, secure })
+    }
+
+    /// Fallback lama dari env (untuk deploy awal sebelum DB terisi).
     pub fn from_env() -> Option<Self> {
         let env = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let host = env("SMTP_HOST")?;

@@ -71,6 +71,7 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_list (email VARCHAR(255) NOT NULL, list_id BIGINT NOT NULL, PRIMARY KEY (email, list_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_contact_tag (email VARCHAR(255) NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (email, tag_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_crm_campaigns (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(255) NOT NULL DEFAULT '', status VARCHAR(32) NOT NULL DEFAULT 'draft', subject VARCHAR(255) NOT NULL DEFAULT '', pre_header VARCHAR(255) NOT NULL DEFAULT '', body MEDIUMTEXT NOT NULL, stats VARCHAR(2048) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS dc_smtp_config (id TINYINT PRIMARY KEY, host VARCHAR(255) NOT NULL DEFAULT '', port INT NOT NULL DEFAULT 587, user_name VARCHAR(255) NOT NULL DEFAULT '', pass_secret VARCHAR(512) NOT NULL DEFAULT '', from_addr VARCHAR(255) NOT NULL DEFAULT '', secure TINYINT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS dc_campaign_sends (id BIGINT AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT NOT NULL, email VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '', sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX(campaign_id), INDEX(sent_at))",
             "CREATE TABLE IF NOT EXISTS dc_crm_automations (id BIGINT PRIMARY KEY, title VARCHAR(255) NOT NULL, trigger_name VARCHAR(64) NOT NULL DEFAULT 'fluentcrm_contact_added_to_tags', status VARCHAR(32) NOT NULL DEFAULT 'draft', conditions VARCHAR(2048) NOT NULL DEFAULT '', settings VARCHAR(2048) NOT NULL DEFAULT '', subscribers_count INT NOT NULL DEFAULT 0, description VARCHAR(2048) NOT NULL DEFAULT '', source_tag_ids VARCHAR(512) NOT NULL DEFAULT '', created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS dc_course_override (slug VARCHAR(255) PRIMARY KEY, title TEXT NOT NULL, sku VARCHAR(64) NOT NULL DEFAULT '', lessons_json MEDIUMTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -685,6 +686,27 @@ impl Db {
     pub async fn crm_automation_del(&self, id: i64) -> Result<(), String> {
         let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
         conn.exec_drop("DELETE FROM dc_crm_automations WHERE id=?", (id,)).await.map_err(|e| e.to_string())
+    }
+
+    pub async fn smtp_get(&self) -> Option<Value> {
+        let mut conn = self.pool.get_conn().await.ok()?;
+        let q = "SELECT host,port,user_name,pass_secret,from_addr,secure,updated_at FROM dc_smtp_config WHERE id=1";
+        conn.query_first(q).await.ok()?.map(|r: mysql_async::Row| {
+            serde_json::json!({
+                "host": s(&r,0), "port": i64v(&r,1), "user": s(&r,2), "pass": s(&r,3),
+                "from": s(&r,4), "secure": i64v(&r,5), "updated_at": s(&r,6),
+            })
+        })
+    }
+    pub async fn smtp_put(&self, host: &str, port: i64, user: &str, pass: &str, from: &str, secure: i64) -> Result<(), String> {
+        let mut conn = self.pool.get_conn().await.map_err(|e| e.to_string())?;
+        let e = Self::esc_sql;
+        let sql = if pass.is_empty() {
+            format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure) VALUES(1,'{h}',{p},'{u}','','{f}',{se}) ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',from_addr='{f}',secure={se}", h=e(host), p=port, u=e(user), f=e(from), se=secure)
+        } else {
+            format!("INSERT INTO dc_smtp_config(id,host,port,user_name,pass_secret,from_addr,secure) VALUES(1,'{h}',{p},'{u}','{pa}','{f}',{se}) ON DUPLICATE KEY UPDATE host='{h}',port={p},user_name='{u}',pass_secret='{pa}',from_addr='{f}',secure={se}", h=e(host), p=port, u=e(user), pa=e(pass), f=e(from), se=secure)
+        };
+        conn.exec_drop(sql, ()).await.map_err(|x| x.to_string())
     }
 
     pub async fn campaign_send_log(&self, campaign_id: i64, limit: i64) -> Vec<Value> {

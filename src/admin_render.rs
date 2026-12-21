@@ -742,3 +742,31 @@ pub fn automation_edit(r: Option<&serde_json::Value>, tags: &[(i64, String)], ta
         desc = esc_textarea(g("description")));
     shell_admin("Admin — Edit Automation", &body, email)
 }
+
+
+/// Halaman konfigurasi SMTP (diisi sekali saat deploy, disimpan di DB).
+pub fn smtp_page(cfg: Option<&serde_json::Value>, ready: bool, msg: Option<&str>, email: &str, csrf: &str) -> String {
+    let g = |k: &str| cfg.and_then(|v| v[k].as_str()).unwrap_or("");
+    let port = cfg.and_then(|v| v["port"].as_i64()).unwrap_or(587);
+    let secure = cfg.and_then(|v| v["secure"].as_i64()).unwrap_or(0) == 1;
+    let status = if ready {
+        "<div class='alert ok'>SMTP aktif. Kirim email lewat halaman Campaign → Kirim Uji.</div>"
+    } else {
+        "<div class='alert warn'>SMTP belum terkonfigurasi. Isi detail di bawah lalu Simpan.</div>"
+    };
+    let body = format!("<div class=subnav-h>{sub}</div>{status}{note}\
+<div class=formcard><form method=post action='/admin/smtp/save'>\
+<input type=hidden name=csrf value='{csrf}'>\
+<div class=formrow><label>Host SMTP</label><input name=host value='{host}' placeholder='smtp2go.com'></div>\
+<div class=formrow><label>Port</label><input name=port type=number value='{port}'></div>\
+<div class=formrow><label>Username</label><input name=user value='{user}'></div>\
+<div class=formrow><label>Password</label><input name=pass type=password value=''><div class=hint>Kosongkan untuk mempertahankan password yang tersimpan.</div></div>\
+<div class=formrow><label>From (email terverifikasi)</label><input name=from value='{from}'></div>\
+<div class=formrow><label>Keamanan</label><select name=secure><option value='0'{s0}>STARTTLS (2525)</option><option value='1'{s1}>TLS langsung (465)</option></select></div>\
+<div class=actions><button class=btn type=submit>Simpan Konfigurasi</button> <a class=ghost href='/admin/campaign'>Batal</a></div>\
+</form></div>",
+        sub = crate::design::admin_subnav("smtp"), status = status, note = note(msg), csrf = esc(csrf),
+        host = esc(g("host")), port = port, user = esc(g("user")), from = esc(g("from")),
+        s0 = if secure { "" } else { " selected" }, s1 = if secure { " selected" } else { "" });
+    shell_admin("Admin — SMTP", &body, email)
+}
